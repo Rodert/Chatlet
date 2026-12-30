@@ -346,3 +346,9 @@ services:
 ---
 
 当前仓库已经包含 V1 可运行实现，使用 `make run` 本地启动，或使用 `docker compose up --build` 启动。V2、V3 仅保留规划，暂不开发。
+
+### V1 邮件通知
+
+SMTP 配置通过管理端 `/:admin_path/api/settings` 更新。常用配置键包括 `smtp.host`、`smtp.port`、`smtp.username`、`smtp.password`、`smtp.from_email`、`notify.admin_email_enabled`、`notify.admin_email_to` 和 `notify.visitor_email_enabled`。
+
+管理端提供 `POST /:admin_path/api/settings/test-email` 测试发信。端口 `587` 使用 STARTTLS，端口 `465` 使用 SMTPS。访客新消息和客服回复会按配置的等待窗口合并发送。
