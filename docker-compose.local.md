@@ -29,3 +29,13 @@ docker compose -f docker-compose.local.yml down
 ```
 
 本地数据位于 `./data-local`，与生产部署使用的 `./data` 分开保存。
+
+## 用户端测试页面
+
+启动服务并在管理后台创建站点后，复制站点 Token，打开：
+
+```text
+http://localhost:8080/w/demo?site_token=你的站点Token
+```
+
+这个页面不需要用户登录。访客端会通过浏览器本地存储保存匿名会话 Token，客服回复后刷新或等待轮询即可看到消息。

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"golang.org/x/crypto/bcrypt"
+	"html/template"
 	"io"
 	"log"
 	"net/http"
@@ -60,6 +61,7 @@ func main() {
 	a := &app{db: db, adminPath: adminPath, sessions: map[string]time.Time{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/w/widget.js", a.widget)
+	mux.HandleFunc("/w/demo", a.demo)
 	mux.HandleFunc("/w/config", a.publicConfig)
 	mux.HandleFunc("/w/messages", a.publicMessages)
 	mux.HandleFunc("/w/email", a.publicEmail)
@@ -131,6 +133,21 @@ func (a *app) widget(w http.ResponseWriter, r *http.Request) {
 }
 func (a *app) manifest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"name": "Chatlet", "short_name": "Chatlet", "start_url": "/" + a.adminPath + "/", "scope": "/" + a.adminPath + "/", "display": "standalone", "theme_color": "#2563eb"})
+}
+
+func (a *app) demo(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("site_token")
+	if token == "" {
+		http.Error(w, "missing site_token", http.StatusBadRequest)
+		return
+	}
+	var exists int
+	if a.db.QueryRow("SELECT 1 FROM sites WHERE site_token=?", token).Scan(&exists) != nil {
+		http.Error(w, "invalid site_token", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chatlet 用户端测试</title><style>body{font-family:system-ui;max-width:760px;margin:48px auto;padding:0 20px;color:#111827}code{background:#f3f4f6;padding:3px 6px;border-radius:4px}.hint{color:#6b7280}</style></head><body><h1>Chatlet 用户端测试</h1><p>这是访客端测试页面。点击右下角的在线咨询气泡发送消息。</p><p class="hint">站点 Token：<code>%s</code></p><script src="/w/widget.js" data-site-token="%s" async></script></body></html>`, template.HTMLEscapeString(token), template.HTMLEscapeString(token))
 }
 
 func (a *app) publicConfig(w http.ResponseWriter, r *http.Request) {
