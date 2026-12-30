@@ -29,10 +29,11 @@ import (
 var webFS embed.FS
 
 type app struct {
-	db        *sql.DB
-	adminPath string
-	sessions  map[string]time.Time
-	mu        sync.Mutex
+	db            *sql.DB
+	adminPath     string
+	widgetVersion string
+	sessions      map[string]time.Time
+	mu            sync.Mutex
 }
 
 type apiResponse struct {
@@ -58,7 +59,7 @@ func main() {
 		adminPath = "manager-" + randomString(10)
 		setSetting(db, "system.admin_path", adminPath)
 	}
-	a := &app{db: db, adminPath: adminPath, sessions: map[string]time.Time{}}
+	a := &app{db: db, adminPath: adminPath, widgetVersion: strconv.FormatInt(time.Now().Unix(), 10), sessions: map[string]time.Time{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/w/widget.js", a.widget)
 	mux.HandleFunc("/w/demo", a.demo)
@@ -121,6 +122,7 @@ func (a *app) dynamic(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) adminPage(w http.ResponseWriter) {
 	b, _ := webFS.ReadFile("web/admin.html")
+	b = []byte(strings.ReplaceAll(string(b), "__CHATLET_WIDGET_VERSION__", a.widgetVersion))
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(b)
@@ -148,7 +150,7 @@ func (a *app) demo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chatlet 用户端测试</title><style>body{font-family:system-ui;max-width:760px;margin:48px auto;padding:0 20px;color:#111827}code{background:#f3f4f6;padding:3px 6px;border-radius:4px}.hint{color:#6b7280}</style></head><body><h1>Chatlet 用户端测试</h1><p>这是访客端测试页面。点击右下角的在线咨询气泡发送消息。</p><p class="hint">站点 Token：<code>%s</code></p><script src="/w/widget.js" data-site-token="%s"></script></body></html>`, template.HTMLEscapeString(token), template.HTMLEscapeString(token))
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chatlet 用户端测试</title><style>body{font-family:system-ui;max-width:760px;margin:48px auto;padding:0 20px;color:#111827}code{background:#f3f4f6;padding:3px 6px;border-radius:4px}.hint{color:#6b7280}</style></head><body><h1>Chatlet 用户端测试</h1><p>这是访客端测试页面。点击右下角的在线咨询气泡发送消息。</p><p class="hint">站点 Token：<code>%s</code></p><script src="/w/widget.js?v=%s" data-site-token="%s"></script></body></html>`, template.HTMLEscapeString(token), template.HTMLEscapeString(a.widgetVersion), template.HTMLEscapeString(token))
 }
 
 func (a *app) publicConfig(w http.ResponseWriter, r *http.Request) {
