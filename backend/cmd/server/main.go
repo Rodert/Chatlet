@@ -104,7 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_msg_conv_id ON messages(conversation_id,id ASC);`
 
 func (a *app) dynamic(w http.ResponseWriter, r *http.Request) {
 	prefix := "/" + a.adminPath
-	if r.URL.Path == prefix || r.URL.Path == prefix+"/" {
+	if r.URL.Path == prefix || r.URL.Path == prefix+"/" || r.URL.Path == prefix+"/inbox" || r.URL.Path == prefix+"/sites" || r.URL.Path == prefix+"/settings" {
 		a.adminPage(w)
 		return
 	}
