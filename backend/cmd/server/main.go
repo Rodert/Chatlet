@@ -148,7 +148,7 @@ func (a *app) demo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chatlet 用户端测试</title><style>body{font-family:system-ui;max-width:760px;margin:48px auto;padding:0 20px;color:#111827}code{background:#f3f4f6;padding:3px 6px;border-radius:4px}.hint{color:#6b7280}</style></head><body><h1>Chatlet 用户端测试</h1><p>这是访客端测试页面。点击右下角的在线咨询气泡发送消息。</p><p class="hint">站点 Token：<code>%s</code></p><script src="/w/widget.js" data-site-token="%s" async></script></body></html>`, template.HTMLEscapeString(token), template.HTMLEscapeString(token))
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chatlet 用户端测试</title><style>body{font-family:system-ui;max-width:760px;margin:48px auto;padding:0 20px;color:#111827}code{background:#f3f4f6;padding:3px 6px;border-radius:4px}.hint{color:#6b7280}</style></head><body><h1>Chatlet 用户端测试</h1><p>这是访客端测试页面。点击右下角的在线咨询气泡发送消息。</p><p class="hint">站点 Token：<code>%s</code></p><script src="/w/widget.js" data-site-token="%s"></script></body></html>`, template.HTMLEscapeString(token), template.HTMLEscapeString(token))
 }
 
 func (a *app) publicConfig(w http.ResponseWriter, r *http.Request) {
