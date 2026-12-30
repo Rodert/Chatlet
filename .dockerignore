@@ -1,0 +1,14 @@
+.git
+.github
+.gitignore
+Dockerfile
+Makefile
+README.md
+docker-compose*.yml
+docker-compose*.md
+data
+data-local
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
