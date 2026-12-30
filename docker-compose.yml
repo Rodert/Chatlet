@@ -1,6 +1,7 @@
 services:
   chatlet:
-    build: .
+    image: ghcr.io/rodert/chatlet:latest
+    pull_policy: always
     container_name: chatlet
     restart: unless-stopped
     ports:

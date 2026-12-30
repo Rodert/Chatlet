@@ -15,7 +15,8 @@ V1 已包含动态管理入口、首次管理员初始化、Cookie 登录鉴权�
 ```bash
 git clone git@github.com:Rodert/Chatlet.git
 cd Chatlet
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 docker compose logs -f chatlet
 ```
 
@@ -423,7 +424,7 @@ services:
 
 ---
 
-当前仓库已经包含 V1 可运行实现，使用 `make run` 本地启动，或使用 `docker compose up --build` 启动。V2、V3 仅保留规划，暂不开发。
+当前仓库已经包含 V1 可运行实现。生产部署使用 `docker compose pull && docker compose up -d` 拉取最新镜像，V2、V3 仅保留规划，暂不开发。
 
 ### V1 邮件通知
 
