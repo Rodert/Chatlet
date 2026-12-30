@@ -1,5 +1,7 @@
 # Chatlet
 
+> 当前版本仅实现 V1。V2、V3 已明确延期，暂不开发。
+
 # 极简自托管在线客服系统设计文档（V1 架构与需求规格）
 
 > 本文档用于沉淀极简自托管在线客服系统的核心产品思路、技术架构、安全机制、数据结构与部署规范，作为 GitHub 仓库的初始设计与开发基准。
@@ -262,29 +264,14 @@ CREATE INDEX idx_msg_conv_id ON messages(conversation_id, id ASC);
 采用前后端一体的 Monorepo 结构，方便单命令打包与 CI 自动构建 Docker 镜像：
 
 ```text
-lite-chat/
-├── backend/
-│   ├── cmd/server/main.go        # 入口（含 info / reset-admin 子命令）
-│   ├── internal/
-│   │   ├── config/               # 配置加载与默认值初始化
-│   │   ├── db/                   # SQLite 初始化与 Migration
-│   │   ├── middleware/           # 动态安全入口、Cookie鉴权、CORS、内存限流
-│   │   ├── handler/              # 访客端 & 管理端 HTTP Handler
-│   │   └── notify/               # Notifier 接口、SMTP 实现、防抖合并队列
-│   ├── embed.go                  # //go:embed 打包 widget 与 admin 产物
-│   └── go.mod
-├── widget/                       # 访客端挂件（原生 TS + Shadow DOM）
-│   ├── src/
-│   └── vite.config.ts            # 构建输出单文件 widget.js
-├── admin/                        # 客服端后台（React/Vue + Tailwind + PWA）
-│   ├── src/
-│   └── vite.config.ts
-├── docs/
-│   └── DESIGN.md                 # 本设计文档
-├── Dockerfile                    # 多阶段构建：Node 编译前端 -> Go 编译单文件 -> Alpine/Scratch 运行
-├── docker-compose.yml            # 一键部署编排文件
-└── Makefile                      # 本地一键联调与编译脚本
-
+Chatlet/
+├── backend/cmd/server/main.go   # Go 服务、SQLite、API、动态安全入口
+├── backend/cmd/server/web/      # 内嵌管理后台与访客挂件
+├── Dockerfile                   # Docker 多阶段构建
+├── docker-compose.yml           # 本地/服务器启动编排
+├── Makefile                     # run / build / test
+├── go.mod                       # Go 依赖
+└── README.md                    # 设计与使用说明
 ```
 
 ---
@@ -295,9 +282,9 @@ lite-chat/
 
 ```yaml
 services:
-  lite-chat:
-    image: ghcr.io/<your-name>/lite-chat:latest
-    container_name: lite-chat
+  chatlet:
+    image: ghcr.io/<your-name>/chatlet:latest
+    container_name: chatlet
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -311,7 +298,7 @@ services:
 首次运行 `docker compose up -d && docker compose logs` 输出示例：
 
 ```text
-[lite-chat] Database initialized at /app/data/chat.db (WAL mode)
+[chatlet] Database initialized at /app/data/chat.db (WAL mode)
 ==================================================================
   首次启动初始化地址: http://<你的域名或IP>:8080/manager-k8x2p9q4
   请访问上述地址完成管理员账号密码设置
@@ -343,14 +330,14 @@ services:
 * 客服 PWA 后台 + 定时轮询配置 + 双向防轰炸 SMTP 邮件通知
 
 
-* **V2（效率与生态增强）**
+* **V2（延期，暂不开发）**
 * 通知渠道插件化：支持 Telegram Bot、飞书 Webhook、Bark、ntfy
 * 快捷回复模板（Canned Responses）与常见问题 FAQ 卡片
 * 图片/截图粘贴发送（支持本地目录或 S3 / Cloudflare R2 存储）
 * 可选接入业务站登录态（通过 HMAC 签名透传已登录用户身份）
 
 
-* **V3（多端原生客户端）**
+* **V3（延期，暂不开发）**
 * 基于现有前端代码，使用 **Tauri** 打包 macOS / Windows 轻量桌面客户端
 * 使用 **Capacitor** 或原生框架封装 Android / iOS 客户端，提供独立系统级推送选项
 
@@ -358,4 +345,4 @@ services:
 
 ---
 
-这份文档可以直接保存为仓库里的 `docs/DESIGN.md` 或 `ARCHITECTURE.md`。如果你准备建库开工了，下一步需要我先帮你起一个**好记的项目名 + `README.md` 模板**，还是直接生成 **V1 的 `Dockerfile`、`Makefile` 和 Go 后端骨架代码**？
+当前仓库已经包含 V1 可运行实现，使用 `make run` 本地启动，或使用 `docker compose up --build` 启动。V2、V3 仅保留规划，暂不开发。

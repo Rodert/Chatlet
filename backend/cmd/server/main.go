@@ -1,0 +1,523 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"golang.org/x/crypto/bcrypt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed web/*
+var webFS embed.FS
+
+type app struct {
+	db        *sql.DB
+	adminPath string
+	sessions  map[string]time.Time
+	mu        sync.Mutex
+}
+
+type apiResponse struct {
+	Data  any    `json:"data,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+func main() {
+	dataDir := getenv("CHATLET_DATA_DIR", "./data")
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		log.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path.Join(dataDir, "chat.db"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	if err = migrate(db); err != nil {
+		log.Fatal(err)
+	}
+	adminPath := setting(db, "system.admin_path")
+	if adminPath == "" {
+		adminPath = "manager-" + randomString(10)
+		setSetting(db, "system.admin_path", adminPath)
+	}
+	a := &app{db: db, adminPath: adminPath, sessions: map[string]time.Time{}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/w/widget.js", a.widget)
+	mux.HandleFunc("/w/config", a.publicConfig)
+	mux.HandleFunc("/w/messages", a.publicMessages)
+	mux.HandleFunc("/w/email", a.publicEmail)
+	mux.HandleFunc("/", a.dynamic)
+	addr := getenv("CHATLET_ADDR", ":8080")
+	log.Printf("Chatlet listening on %s", addr)
+	if setting(db, "system.initialized") != "true" {
+		log.Printf("首次启动初始化地址: http://localhost%s/%s", addr, adminPath)
+	}
+	log.Fatal(http.ListenAndServe(addr, logging(mux)))
+}
+
+func (a *app) command(args []string) {
+	switch args[0] {
+	case "info":
+		fmt.Printf("http://localhost:8080/%s\n", a.adminPath)
+	case "reset-admin":
+		if len(args) > 1 && args[1] == "--regen-path" {
+			a.adminPath = "manager-" + randomString(10)
+			setSetting(a.db, "system.admin_path", a.adminPath)
+			fmt.Printf("http://localhost:8080/%s\n", a.adminPath)
+			return
+		}
+		fmt.Println("用法: chatlet reset-admin --regen-path")
+	default:
+		fmt.Println("用法: chatlet [info|reset-admin --regen-path]")
+	}
+}
+
+func migrate(db *sql.DB) error {
+	_, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sites (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, site_token TEXT NOT NULL UNIQUE, allowed_origins TEXT DEFAULT '*', welcome_msg TEXT DEFAULT '您好，请问有什么可以帮您？', widget_config TEXT DEFAULT '{}', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS conversations (id INTEGER PRIMARY KEY AUTOINCREMENT, site_id INTEGER NOT NULL, visitor_token TEXT NOT NULL UNIQUE, visitor_email TEXT DEFAULT '', visitor_ip TEXT DEFAULT '', user_agent TEXT DEFAULT '', status TEXT DEFAULT 'open', unread_admin INTEGER DEFAULT 0, last_visitor_seen INTEGER DEFAULT 0, last_admin_mail_at INTEGER DEFAULT 0, last_message_at INTEGER NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(site_id) REFERENCES sites(id));
+CREATE INDEX IF NOT EXISTS idx_conv_site_last ON conversations(site_id,last_message_at DESC);
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, sender_type TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(conversation_id) REFERENCES conversations(id));
+CREATE INDEX IF NOT EXISTS idx_msg_conv_id ON messages(conversation_id,id ASC);`)
+	return err
+}
+
+func (a *app) dynamic(w http.ResponseWriter, r *http.Request) {
+	prefix := "/" + a.adminPath
+	if r.URL.Path == prefix || r.URL.Path == prefix+"/" {
+		a.adminPage(w)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, prefix+"/manifest.json") {
+		a.manifest(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, prefix+"/api/") {
+		a.adminAPI(w, r, strings.TrimPrefix(r.URL.Path, prefix+"/api/"))
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (a *app) adminPage(w http.ResponseWriter) {
+	b, _ := webFS.ReadFile("web/admin.html")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(b)
+}
+func (a *app) widget(w http.ResponseWriter, r *http.Request) {
+	publicHeaders(w, r)
+	b, _ := webFS.ReadFile("web/widget.js")
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Write(b)
+}
+func (a *app) manifest(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"name": "Chatlet", "short_name": "Chatlet", "start_url": "/" + a.adminPath + "/", "scope": "/" + a.adminPath + "/", "display": "standalone", "theme_color": "#2563eb"})
+}
+
+func (a *app) publicConfig(w http.ResponseWriter, r *http.Request) {
+	publicHeaders(w, r)
+	token := r.URL.Query().Get("site_token")
+	var id int64
+	var name, welcome, cfg string
+	err := a.db.QueryRow("SELECT id,name,welcome_msg,widget_config FROM sites WHERE site_token=?", token).Scan(&id, &name, &welcome, &cfg)
+	if err != nil {
+		http.Error(w, "not found", 404)
+		return
+	}
+	var config any
+	if json.Unmarshal([]byte(cfg), &config) != nil {
+		config = map[string]any{}
+	}
+	writeJSON(w, map[string]any{"id": id, "name": name, "welcome_msg": welcome, "widget_config": config})
+}
+
+func (a *app) publicMessages(w http.ResponseWriter, r *http.Request) {
+	publicHeaders(w, r)
+	if r.Method == "POST" {
+		a.createVisitorMessage(w, r)
+		return
+	}
+	if r.Method == "GET" {
+		a.readVisitorMessages(w, r)
+		return
+	}
+	http.Error(w, "method not allowed", 405)
+}
+func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
+	var in struct{ SiteToken, VisitorToken, Content string }
+	if !decode(r, &in) || strings.TrimSpace(in.Content) == "" {
+		http.Error(w, "invalid payload", 400)
+		return
+	}
+	var siteID int64
+	if err := a.db.QueryRow("SELECT id FROM sites WHERE site_token=?", in.SiteToken).Scan(&siteID); err != nil {
+		http.Error(w, "invalid site", 400)
+		return
+	}
+	now := time.Now().Unix()
+	token := in.VisitorToken
+	var convID int64
+	if token != "" {
+		_ = a.db.QueryRow("SELECT id FROM conversations WHERE visitor_token=?", token).Scan(&convID)
+	}
+	tx, _ := a.db.Begin()
+	if convID == 0 {
+		token = randomString(48)
+		res, err := tx.Exec("INSERT INTO conversations(site_id,visitor_token,visitor_ip,user_agent,last_message_at,created_at) VALUES(?,?,?,?,?,?)", siteID, token, r.RemoteAddr, r.UserAgent(), now, now)
+		if err != nil {
+			tx.Rollback()
+			http.Error(w, "failed", 500)
+			return
+		}
+		convID, _ = res.LastInsertId()
+	} else {
+		_, _ = tx.Exec("UPDATE conversations SET last_message_at=?,unread_admin=unread_admin+1,status='open' WHERE id=?", now, convID)
+	}
+	_, err := tx.Exec("INSERT INTO messages(conversation_id,sender_type,content,created_at) VALUES(?,?,?,?)", convID, "visitor", strings.TrimSpace(in.Content), now)
+	if err != nil {
+		tx.Rollback()
+		http.Error(w, "failed", 500)
+		return
+	}
+	tx.Commit()
+	writeJSON(w, map[string]any{"visitor_token": token, "conversation_id": convID})
+}
+func (a *app) readVisitorMessages(w http.ResponseWriter, r *http.Request) {
+	token := r.Header.Get("X-Visitor-Token")
+	if token == "" {
+		http.Error(w, "missing token", 401)
+		return
+	}
+	after := r.URL.Query().Get("after_id")
+	if after == "" {
+		after = "0"
+	}
+	rows, err := a.db.Query("SELECT m.id,m.sender_type,m.content,m.created_at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.visitor_token=? AND m.id>? ORDER BY m.id", token, after)
+	if err != nil {
+		http.Error(w, "failed", 500)
+		return
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var id int64
+		var sender, content string
+		var created int64
+		rows.Scan(&id, &sender, &content, &created)
+		out = append(out, map[string]any{"id": id, "sender_type": sender, "content": content, "created_at": created})
+	}
+	_, _ = a.db.Exec("UPDATE conversations SET last_visitor_seen=? WHERE visitor_token=?", time.Now().Unix(), token)
+	writeJSON(w, out)
+}
+func (a *app) publicEmail(w http.ResponseWriter, r *http.Request) {
+	publicHeaders(w, r)
+	if r.Method != "POST" {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	var in struct{ Email string }
+	if !decode(r, &in) || !strings.Contains(in.Email, "@") {
+		http.Error(w, "invalid email", 400)
+		return
+	}
+	_, err := a.db.Exec("UPDATE conversations SET visitor_email=? WHERE visitor_token=?", in.Email, r.Header.Get("X-Visitor-Token"))
+	if err != nil {
+		http.Error(w, "failed", 500)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *app) adminAPI(w http.ResponseWriter, r *http.Request, endpoint string) {
+	if endpoint == "status" && r.Method == "GET" {
+		writeJSON(w, map[string]any{"initialized": setting(a.db, "system.initialized") == "true", "authenticated": a.authenticated(r)})
+		return
+	}
+	if endpoint == "init" && r.Method == "POST" {
+		a.initAdmin(w, r)
+		return
+	}
+	if endpoint == "login" && r.Method == "POST" {
+		a.login(w, r)
+		return
+	}
+	if endpoint == "logout" {
+		a.logout(w, r)
+		return
+	}
+	if !a.authenticated(r) {
+		writeJSONStatus(w, 401, apiResponse{Error: "unauthorized"})
+		return
+	}
+	switch {
+	case endpoint == "sites" && r.Method == "GET":
+		a.listSites(w)
+	case endpoint == "sites" && r.Method == "POST":
+		a.createSite(w, r)
+	case endpoint == "sites" && r.Method == "DELETE":
+		a.deleteSite(w, r)
+	case endpoint == "conversations" && r.Method == "GET":
+		a.listConversations(w)
+	case strings.HasPrefix(endpoint, "conversations/") && strings.HasSuffix(endpoint, "/messages") && r.Method == "GET":
+		a.listMessages(w, strings.TrimSuffix(strings.TrimPrefix(endpoint, "conversations/"), "/messages"))
+	case strings.HasPrefix(endpoint, "conversations/") && strings.HasSuffix(endpoint, "/messages") && r.Method == "POST":
+		a.reply(w, r, strings.TrimSuffix(strings.TrimPrefix(endpoint, "conversations/"), "/messages"))
+	case strings.HasPrefix(endpoint, "conversations/") && r.Method == "PATCH":
+		a.updateConversation(w, r, strings.TrimPrefix(endpoint, "conversations/"))
+	case endpoint == "settings" && r.Method == "GET":
+		a.listSettings(w)
+	case endpoint == "settings" && r.Method == "PUT":
+		a.updateSettings(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+func (a *app) initAdmin(w http.ResponseWriter, r *http.Request) {
+	if setting(a.db, "system.initialized") == "true" {
+		http.NotFound(w, r)
+		return
+	}
+	var in struct{ Username, Password string }
+	if !decode(r, &in) || len(in.Username) < 2 || len(in.Password) < 8 {
+		http.Error(w, "username/password invalid", 400)
+		return
+	}
+	setSetting(a.db, "system.admin_username", in.Username)
+	pw, _ := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	setSetting(a.db, "system.admin_password_hash", string(pw))
+	setSetting(a.db, "system.initialized", "true")
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (a *app) login(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Username, Password string }
+	if !decode(r, &in) || in.Username != setting(a.db, "system.admin_username") || bcrypt.CompareHashAndPassword([]byte(setting(a.db, "system.admin_password_hash")), []byte(in.Password)) != nil {
+		http.Error(w, "invalid credentials", 401)
+		return
+	}
+	token := randomString(48)
+	a.mu.Lock()
+	a.sessions[token] = time.Now().Add(30 * 24 * time.Hour)
+	a.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "chatlet_session", Value: token, HttpOnly: true, SameSite: http.SameSiteLaxMode, Path: "/"})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (a *app) logout(w http.ResponseWriter, r *http.Request) {
+	if c, e := r.Cookie("chatlet_session"); e == nil {
+		a.mu.Lock()
+		delete(a.sessions, c.Value)
+		a.mu.Unlock()
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (a *app) authenticated(r *http.Request) bool {
+	c, e := r.Cookie("chatlet_session")
+	if e != nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	exp, ok := a.sessions[c.Value]
+	return ok && time.Now().Before(exp)
+}
+func (a *app) listSites(w http.ResponseWriter) {
+	rows, _ := a.db.Query("SELECT id,name,site_token,allowed_origins,welcome_msg,widget_config,created_at FROM sites ORDER BY id DESC")
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var id, created int64
+		var name, token, orig, welcome, cfg string
+		rows.Scan(&id, &name, &token, &orig, &welcome, &cfg, &created)
+		out = append(out, map[string]any{"id": id, "name": name, "site_token": token, "allowed_origins": orig, "welcome_msg": welcome, "widget_config": cfg, "created_at": created})
+	}
+	writeJSON(w, out)
+}
+func (a *app) createSite(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Name, AllowedOrigins, WelcomeMsg string }
+	if !decode(r, &in) || in.Name == "" {
+		http.Error(w, "invalid", 400)
+		return
+	}
+	token := "site_" + randomString(16)
+	if in.WelcomeMsg == "" {
+		in.WelcomeMsg = "您好，请问有什么可以帮您？"
+	}
+	_, err := a.db.Exec("INSERT INTO sites(name,site_token,allowed_origins,welcome_msg,created_at) VALUES(?,?,?,?,?)", in.Name, token, coalesce(in.AllowedOrigins, "*"), in.WelcomeMsg, time.Now().Unix())
+	if err != nil {
+		http.Error(w, "failed", 500)
+		return
+	}
+	writeJSON(w, map[string]string{"site_token": token})
+}
+func (a *app) deleteSite(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+	if _, err := a.db.Exec("DELETE FROM sites WHERE id=?", id); err != nil {
+		http.Error(w, "failed", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *app) updateConversation(w http.ResponseWriter, r *http.Request, id string) {
+	var in struct{ Status string }
+	if !decode(r, &in) || (in.Status != "open" && in.Status != "closed") {
+		http.Error(w, "invalid status", http.StatusBadRequest)
+		return
+	}
+	if _, err := a.db.Exec("UPDATE conversations SET status=? WHERE id=?", in.Status, id); err != nil {
+		http.Error(w, "failed", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *app) listConversations(w http.ResponseWriter) {
+	rows, _ := a.db.Query("SELECT c.id,c.site_id,s.name,c.visitor_email,c.status,c.unread_admin,c.last_message_at,c.created_at FROM conversations c JOIN sites s ON s.id=c.site_id ORDER BY c.last_message_at DESC")
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var id, siteID, unread, last, created int64
+		var site, email, status string
+		rows.Scan(&id, &siteID, &site, &email, &status, &unread, &last, &created)
+		out = append(out, map[string]any{"id": id, "site_id": siteID, "site_name": site, "visitor_email": email, "status": status, "unread_admin": unread, "last_message_at": last, "created_at": created})
+	}
+	writeJSON(w, out)
+}
+func (a *app) listMessages(w http.ResponseWriter, id string) {
+	rows, err := a.db.Query("SELECT id,sender_type,content,created_at FROM messages WHERE conversation_id=? ORDER BY id", id)
+	if err != nil {
+		http.Error(w, "failed", 500)
+		return
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var mid, created int64
+		var sender, content string
+		rows.Scan(&mid, &sender, &content, &created)
+		out = append(out, map[string]any{"id": mid, "sender_type": sender, "content": content, "created_at": created})
+	}
+	_, _ = a.db.Exec("UPDATE conversations SET unread_admin=0 WHERE id=?", id)
+	writeJSON(w, out)
+}
+func (a *app) reply(w http.ResponseWriter, r *http.Request, id string) {
+	var in struct{ Content string }
+	if !decode(r, &in) || strings.TrimSpace(in.Content) == "" {
+		http.Error(w, "invalid", 400)
+		return
+	}
+	now := time.Now().Unix()
+	_, err := a.db.Exec("INSERT INTO messages(conversation_id,sender_type,content,created_at) VALUES(?,?,?,?)", id, "admin", strings.TrimSpace(in.Content), now)
+	if err != nil {
+		http.Error(w, "failed", 500)
+		return
+	}
+	_, _ = a.db.Exec("UPDATE conversations SET last_message_at=? WHERE id=?", now, id)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+func (a *app) listSettings(w http.ResponseWriter) {
+	rows, _ := a.db.Query("SELECT key,value FROM settings ORDER BY key")
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		rows.Scan(&k, &v)
+		out[k] = v
+	}
+	writeJSON(w, out)
+}
+func (a *app) updateSettings(w http.ResponseWriter, r *http.Request) {
+	var in map[string]string
+	if !decode(r, &in) {
+		http.Error(w, "invalid", 400)
+		return
+	}
+	for k, v := range in {
+		if strings.HasPrefix(k, "system.admin_path") || k == "system.admin_password_hash" {
+			continue
+		}
+		setSetting(a.db, k, v)
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func setting(db *sql.DB, k string) string {
+	var v string
+	if db.QueryRow("SELECT value FROM settings WHERE key=?", k).Scan(&v) != nil {
+		return ""
+	}
+	return v
+}
+func setSetting(db *sql.DB, k, v string) {
+	_, _ = db.Exec("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at", k, v, time.Now().Unix())
+}
+func randomString(n int) string {
+	b := make([]byte, n)
+	if _, e := rand.Read(b); e != nil {
+		panic(e)
+	}
+	return hex.EncodeToString(b)[:n]
+}
+func hash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+func decode(r *http.Request, v any) bool {
+	b, e := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	return e == nil && json.Unmarshal(b, v) == nil
+}
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+func writeJSONStatus(w http.ResponseWriter, status int, v any) {
+	w.WriteHeader(status)
+	writeJSON(w, v)
+}
+func publicHeaders(w http.ResponseWriter, r *http.Request) {
+	origin := r.Header.Get("Origin")
+	if origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Visitor-Token")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	}
+}
+func logging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/w/") && r.Method == "OPTIONS" {
+			publicHeaders(w, r)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+func getenv(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+func coalesce(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a
+}
