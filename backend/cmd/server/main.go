@@ -129,7 +129,7 @@ func (a *app) widget(w http.ResponseWriter, r *http.Request) {
 	publicHeaders(w, r)
 	b, _ := webFS.ReadFile("web/widget.js")
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	w.Write(b)
 }
 func (a *app) manifest(w http.ResponseWriter, r *http.Request) {
