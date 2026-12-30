@@ -1,12 +1,90 @@
 # Chatlet
 
-> 当前版本仅实现 V1。V2、V3 已明确延期，暂不开发。
+## 项目说明
 
-# 极简自托管在线客服系统设计文档（V1 架构与需求规格）
+Chatlet 是一个极简、自托管的在线客服系统，面向个人开发者、独立站和小型业务站点。
 
-> 本文档用于沉淀极简自托管在线客服系统的核心产品思路、技术架构、安全机制、数据结构与部署规范，作为 GitHub 仓库的初始设计与开发基准。
+当前版本只实现 V1，使用 Go、SQLite、内嵌管理后台和访客端挂件，支持一套后台管理多个业务站点。V2、V3 已延期，暂不开发。
 
----
+V1 已包含动态管理入口、首次管理员初始化、Cookie 登录鉴权、访客匿名会话、客服回复、会话状态管理、SMTP 邮件通知、Shadow DOM 挂件、Docker 部署和 SQLite 持久化。
+
+## 部署文档
+
+### 1. Docker Compose 部署
+
+```bash
+git clone git@github.com:Rodert/Chatlet.git
+cd Chatlet
+docker compose up -d --build
+docker compose logs -f chatlet
+```
+
+服务默认监听 `8080` 端口，数据保存在当前目录的 `data/chat.db`。首次启动日志会打印随机管理入口，例如 `/manager-k8x2p9q4`。
+
+### 2. 首次初始化
+
+打开日志中打印的管理地址，设置管理员用户名和密码。初始化完成后，初始化接口会永久关闭。
+
+查看当前管理入口：
+
+```bash
+docker compose exec chatlet /app/chatlet info
+```
+
+重新生成管理入口：
+
+```bash
+docker compose exec chatlet /app/chatlet reset-admin --regen-path
+```
+
+### 3. 访客挂件接入
+
+在业务站点 HTML 中加入以下代码，把 `site_token` 替换成管理后台创建的站点 Token：
+
+```html
+<script
+  src="https://chat.example.com/w/widget.js"
+  data-site-token="site_xxx"
+  async
+></script>
+```
+
+管理后台的站点列表会生成对应的挂载代码。挂件默认通过 Chatlet 服务的 `/w` 接口发送和拉取消息。
+
+### 4. SMTP 邮件配置
+
+在管理端设置接口中写入以下配置：
+
+- `smtp.host`
+- `smtp.port`
+- `smtp.username`
+- `smtp.password`
+- `smtp.from_email`
+- `notify.admin_email_enabled`
+- `notify.admin_email_to`
+- `notify.visitor_email_enabled`
+
+端口 `587` 使用 STARTTLS，端口 `465` 使用 SMTPS。测试发信接口为 `POST /:admin_path/api/settings/test-email`。
+
+访客新消息和客服回复会按配置的等待窗口合并发送，避免连续短消息产生多封邮件。
+
+### 5. 本地开发
+
+需要 Go 1.22 或更高版本：
+
+```bash
+make run
+make test
+make build
+```
+
+默认数据目录是 `./data`，可以通过 `CHATLET_DATA_DIR` 修改。监听地址可以通过 `CHATLET_ADDR` 修改。
+
+### 6. 反向代理和 HTTPS
+
+生产环境建议在 Chatlet 前面配置 Nginx、Caddy 或 Cloudflare Tunnel，并将外部 HTTPS 请求转发到 Chatlet 的 `8080` 端口。管理入口和挂件接口都应使用 HTTPS 暴露。
+
+## 架构与设计参考
 
 ## 1. 项目定位与设计原则
 
