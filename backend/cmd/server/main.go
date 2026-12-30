@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"embed"
 	"encoding/hex"
@@ -12,8 +13,10 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/smtp"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -196,6 +199,7 @@ func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tx.Commit()
+	a.scheduleAdminNotification(convID)
 	writeJSON(w, map[string]any{"visitor_token": token, "conversation_id": convID})
 }
 func (a *app) readVisitorMessages(w http.ResponseWriter, r *http.Request) {
@@ -284,6 +288,8 @@ func (a *app) adminAPI(w http.ResponseWriter, r *http.Request, endpoint string) 
 		a.listSettings(w)
 	case endpoint == "settings" && r.Method == "PUT":
 		a.updateSettings(w, r)
+	case endpoint == "settings/test-email" && r.Method == "POST":
+		a.testEmail(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -432,8 +438,126 @@ func (a *app) reply(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	_, _ = a.db.Exec("UPDATE conversations SET last_message_at=? WHERE id=?", now, id)
+	a.scheduleVisitorNotification(id)
 	writeJSON(w, map[string]bool{"ok": true})
 }
+func (a *app) testEmail(w http.ResponseWriter, r *http.Request) {
+	to := setting(a.db, "notify.admin_email_to")
+	var in struct{ To string }
+	if decode(r, &in) && strings.Contains(in.To, "@") {
+		to = in.To
+	}
+	if to == "" {
+		http.Error(w, "missing recipient", http.StatusBadRequest)
+		return
+	}
+	if err := a.sendEmail(to, "Chatlet 测试邮件", "Chatlet SMTP 配置测试成功。"); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *app) scheduleAdminNotification(conversationID int64) {
+	if setting(a.db, "notify.admin_email_enabled") != "true" {
+		return
+	}
+	wait := settingInt(a.db, "notify.admin_merge_wait_sec", 15)
+	time.AfterFunc(time.Duration(wait)*time.Second, func() {
+		var lastMail int64
+		if a.db.QueryRow("SELECT last_admin_mail_at FROM conversations WHERE id=?", conversationID).Scan(&lastMail) != nil {
+			return
+		}
+		cooldown := settingInt(a.db, "notify.admin_cooldown_sec", 300)
+		if time.Now().Unix()-lastMail < int64(cooldown) {
+			return
+		}
+		var site, body string
+		if a.db.QueryRow(`SELECT s.name, group_concat(m.content, char(10)) FROM messages m JOIN conversations c ON c.id=m.conversation_id JOIN sites s ON s.id=c.site_id WHERE c.id=? AND m.sender_type='visitor' AND m.created_at>?`, conversationID, lastMail).Scan(&site, &body) != nil || body == "" {
+			return
+		}
+		to := setting(a.db, "notify.admin_email_to")
+		if to == "" {
+			return
+		}
+		if a.sendEmail(to, "Chatlet 新访客消息 - "+site, body) == nil {
+			_, _ = a.db.Exec("UPDATE conversations SET last_admin_mail_at=? WHERE id=?", time.Now().Unix(), conversationID)
+		}
+	})
+}
+
+func (a *app) scheduleVisitorNotification(conversationID string) {
+	if setting(a.db, "notify.visitor_email_enabled") != "true" {
+		return
+	}
+	wait := settingInt(a.db, "notify.visitor_merge_wait_sec", 20)
+	time.AfterFunc(time.Duration(wait)*time.Second, func() {
+		var email, body string
+		if a.db.QueryRow(`SELECT c.visitor_email, group_concat(m.content, char(10)) FROM conversations c JOIN messages m ON m.conversation_id=c.id WHERE c.id=? AND m.sender_type='admin' AND c.last_visitor_seen < m.created_at GROUP BY c.visitor_email`, conversationID).Scan(&email, &body) != nil || !strings.Contains(email, "@") || body == "" {
+			return
+		}
+		_, _ = a.db.Exec("UPDATE conversations SET last_visitor_seen=? WHERE id=?", time.Now().Unix(), conversationID)
+		_ = a.sendEmail(email, "Chatlet 客服回复", body)
+	})
+}
+
+func (a *app) sendEmail(to, subject, body string) error {
+	host := setting(a.db, "smtp.host")
+	port := setting(a.db, "smtp.port")
+	user := setting(a.db, "smtp.username")
+	pass := setting(a.db, "smtp.password")
+	from := setting(a.db, "smtp.from_email")
+	if host == "" || from == "" {
+		return fmt.Errorf("SMTP 配置不完整")
+	}
+	if port == "" {
+		port = "587"
+	}
+	addr := host + ":" + port
+	auth := smtp.PlainAuth("", user, pass, host)
+	msg := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + body + "\r\n")
+	if port != "465" {
+		return smtp.SendMail(addr, auth, from, []string{to}, msg)
+	}
+	conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: host})
+	if err != nil {
+		return err
+	}
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	if err = client.Auth(auth); err != nil {
+		return err
+	}
+	if err = client.Mail(from); err != nil {
+		return err
+	}
+	if err = client.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err = w.Write(msg); err != nil {
+		return err
+	}
+	if err = w.Close(); err != nil {
+		return err
+	}
+	return client.Quit()
+}
+
+func settingInt(db *sql.DB, key string, fallback int) int {
+	n, err := strconv.Atoi(setting(db, key))
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
+}
+
 func (a *app) listSettings(w http.ResponseWriter) {
 	rows, _ := a.db.Query("SELECT key,value FROM settings ORDER BY key")
 	defer rows.Close()
