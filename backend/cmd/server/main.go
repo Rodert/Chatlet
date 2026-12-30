@@ -121,6 +121,7 @@ func (a *app) dynamic(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) adminPage(w http.ResponseWriter) {
 	b, _ := webFS.ReadFile("web/admin.html")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(b)
 }
@@ -330,7 +331,7 @@ func (a *app) initAdmin(w http.ResponseWriter, r *http.Request) {
 func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Username, Password string }
 	if !decode(r, &in) || in.Username != setting(a.db, "system.admin_username") || bcrypt.CompareHashAndPassword([]byte(setting(a.db, "system.admin_password_hash")), []byte(in.Password)) != nil {
-		http.Error(w, "invalid credentials", 401)
+		writeJSONStatus(w, http.StatusUnauthorized, apiResponse{Error: "用户名或密码错误"})
 		return
 	}
 	token := randomString(48)

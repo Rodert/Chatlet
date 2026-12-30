@@ -17,7 +17,7 @@
 </main></section></div>
 <script>
 const base=location.pathname.replace(/\/$/,'');let currentId=null;let initialized=false;const $=s=>document.querySelector(s);const $$=s=>Array.from(document.querySelectorAll(s));
-async function api(path,options={}){const r=await fetch(base+'/api/'+path,{headers:{'Content-Type':'application/json'},...options});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'请求失败');return j}
+async function api(path,options={}){const r=await fetch(base+'/api/'+path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})},...options});const text=await r.text();let j={};try{j=JSON.parse(text)}catch{j={error:text}}if(!r.ok)throw Error(j.error||('请求失败（HTTP '+r.status+'）'));return j}
 function setAuth(initial){initialized=initial;$('#authTitle').textContent=initial?'登录管理后台':'首次初始化';$('#authSubtitle').textContent=initial?'管理站点、会话和系统配置':'请设置第一个管理员账号';$('#authButton').textContent=initial?'登录':'完成初始化';$('#authStatus').textContent='';$('#authView').hidden=false;$('#appView').hidden=true}
 async function boot(){try{const s=await api('status');if(!s.initialized){setAuth(false);return}if(!s.authenticated){setAuth(true);return}showApp()}catch(e){$('#authStatus').textContent=e.message}}
 async function submitAuth(){const user=$('#authUser').value.trim(),pass=$('#authPass').value;if(!user||!pass){$('#authStatus').textContent='请输入用户名和密码';return}try{await api(initialized?'login':'init',{method:'POST',body:JSON.stringify({Username:user,Password:pass})});if(!initialized){initialized=true;await api('login',{method:'POST',body:JSON.stringify({Username:user,Password:pass})})}showApp()}catch(e){$('#authStatus').textContent=e.message}}
