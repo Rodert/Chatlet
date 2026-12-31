@@ -64,6 +64,9 @@
     </div>
   `;
   document.body.appendChild(root);
+  const initialCaptchaModal = root.shadowRoot.querySelector('.captcha-modal');
+  initialCaptchaModal.hidden = true;
+  initialCaptchaModal.style.display = 'none';
 
   const bubble = shadow.querySelector('.bubble');
   const box = shadow.querySelector('.box');
@@ -125,7 +128,7 @@
     captchaTile.style.top = (captchaData.tile_y * scale) + 'px';
     captchaHandle.style.left = '0px';
   }
-  function openCaptcha() { captchaModal.hidden = false; requestAnimationFrame(resetCaptcha); }
+  function openCaptcha() { captchaModal.hidden = false; captchaModal.style.display = 'grid'; requestAnimationFrame(resetCaptcha); }
   function finishCaptcha(offset) {
     const scale = captchaStage.clientWidth / captchaData.image_width;
     const max = Math.max(0, captchaData.image_width - captchaData.tile_width - captchaData.tile_x);
@@ -136,6 +139,7 @@
     captchaTile.style.left = (captchaX * scale) + 'px';
     captchaHandle.style.left = (position * scale) + 'px';
     captchaModal.hidden = true;
+    captchaModal.style.display = 'none';
     if (pendingSend) {
       pendingSend = false;
       sendMessage();
@@ -182,6 +186,7 @@
   captchaHandle.onpointerup = () => { if (dragging) { dragging = false; finishCaptcha(parseFloat(captchaHandle.style.left) || 0); } };
   function closeCaptcha() {
     captchaModal.hidden = true;
+    captchaModal.style.display = 'none';
     pendingSend = false;
   }
   shadow.querySelector('.captcha-close').onclick = closeCaptcha;
