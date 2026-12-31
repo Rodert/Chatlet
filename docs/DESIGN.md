@@ -344,6 +344,10 @@ services:
 
 ### V1 邮件通知
 
+### V1 数据库管理
+
+管理员后台的 `/database` 页面提供只读数据库检查能力。页面先列出 SQLite 用户表和记录数量，进入表后显示 `PRAGMA table_info` 返回的字段结构，并按主键倒序分页读取数据。没有显式主键的表使用 SQLite `rowid` 倒序。对应 API 为 `GET /:admin_path/api/database/tables` 和 `GET /:admin_path/api/database/tables/:table?page=1&page_size=50`，表名只允许来自当前 SQLite 表清单，接口不提供写入或执行任意 SQL 的能力。
+
 SMTP 配置通过管理端 `/:admin_path/api/settings` 更新。常用配置键包括 `smtp.host`、`smtp.port`、`smtp.username`、`smtp.password`、`smtp.from_email`、`notify.admin_email_enabled`、`notify.admin_email_to` 和 `notify.visitor_email_enabled`。
 
 管理端提供 `POST /:admin_path/api/settings/test-email` 测试发信。端口 `587` 使用 STARTTLS，端口 `465` 使用 SMTPS。访客新消息和客服回复会按配置的等待窗口合并发送。

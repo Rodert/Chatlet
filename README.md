@@ -58,6 +58,7 @@ docker compose logs chatlet
 http://localhost:8080/manager-xxxx/inbox
 http://localhost:8080/manager-xxxx/sites
 http://localhost:8080/manager-xxxx/settings
+http://localhost:8080/manager-xxxx/database
 ```
 
 ## 3. 查询用户名和密码
@@ -101,7 +102,8 @@ docker compose exec chatlet /app/chatlet reset-admin --regen-path
 - [x] 管理员登录、退出和会话 Cookie
 - [x] 管理员信息查询命令
 - [x] 管理员密码重置命令
-- [x] 管理后台独立路由 `/inbox`、`/sites`、`/settings`
+- [x] 管理后台独立路由 `/inbox`、`/sites`、`/settings`、`/database`
+- [x] 数据库管理，查看表结构和按主键倒序分页查看数据
 - [x] 站点创建、查询和删除
 - [x] 访客端 Shadow DOM 挂件
 - [x] 访客匿名 Token 会话

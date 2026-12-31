@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"net/smtp"
+	"net/url"
 	"os"
 	"path"
 	"runtime"
@@ -186,7 +187,7 @@ CREATE INDEX IF NOT EXISTS idx_msg_conv_id ON messages(conversation_id,id ASC);`
 
 func (a *app) dynamic(w http.ResponseWriter, r *http.Request) {
 	prefix := "/" + a.adminPath
-	if r.URL.Path == prefix || r.URL.Path == prefix+"/" || r.URL.Path == prefix+"/inbox" || r.URL.Path == prefix+"/sites" || r.URL.Path == prefix+"/settings" {
+	if r.URL.Path == prefix || r.URL.Path == prefix+"/" || r.URL.Path == prefix+"/inbox" || r.URL.Path == prefix+"/sites" || r.URL.Path == prefix+"/settings" || r.URL.Path == prefix+"/database" {
 		a.adminPage(w)
 		return
 	}
@@ -391,9 +392,157 @@ func (a *app) adminAPI(w http.ResponseWriter, r *http.Request, endpoint string) 
 		a.updateSettings(w, r)
 	case endpoint == "settings/test-email" && r.Method == "POST":
 		a.testEmail(w, r)
+	case endpoint == "database/tables" && r.Method == "GET":
+		a.listDatabaseTables(w)
+	case strings.HasPrefix(endpoint, "database/tables/") && r.Method == "GET":
+		a.inspectDatabaseTable(w, r, strings.TrimPrefix(endpoint, "database/tables/"))
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+type databaseColumn struct {
+		CID       int    `json:"cid"`
+		Name      string `json:"name"`
+		Type      string `json:"type"`
+		NotNull   bool   `json:"notnull"`
+		Default   any    `json:"default"`
+		PrimaryKey int   `json:"primary_key"`
+}
+
+func (a *app) listDatabaseTables(w http.ResponseWriter) {
+	rows, err := a.db.Query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	if err != nil {
+		http.Error(w, "failed", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) != nil {
+			continue
+		}
+		var count int64
+		quoted := quoteSQLiteIdentifier(name)
+		if a.db.QueryRow("SELECT COUNT(*) FROM " + quoted).Scan(&count) != nil {
+			count = 0
+		}
+		out = append(out, map[string]any{"name": name, "row_count": count})
+	}
+	writeJSON(w, out)
+}
+
+func (a *app) inspectDatabaseTable(w http.ResponseWriter, r *http.Request, encodedName string) {
+	tableName, err := url.PathUnescape(encodedName)
+	if err != nil || !a.databaseTableExists(tableName) {
+		http.Error(w, "table not found", http.StatusNotFound)
+		return
+	}
+	columns, primaryKey := a.databaseTableColumns(tableName)
+	if len(columns) == 0 {
+		http.Error(w, "table not found", http.StatusNotFound)
+		return
+	}
+	page := parsePositiveInt(r.URL.Query().Get("page"), 1)
+	pageSize := parsePositiveInt(r.URL.Query().Get("page_size"), 50)
+	if pageSize > 200 {
+		pageSize = 200
+	}
+	var total int64
+	quoted := quoteSQLiteIdentifier(tableName)
+	if a.db.QueryRow("SELECT COUNT(*) FROM "+quoted).Scan(&total) != nil {
+		http.Error(w, "failed", http.StatusInternalServerError)
+		return
+	}
+	order := "rowid"
+	if primaryKey != "" {
+		order = quoteSQLiteIdentifier(primaryKey)
+	}
+	rows, err := a.db.Query("SELECT * FROM "+quoted+" ORDER BY "+order+" DESC LIMIT ? OFFSET ?", pageSize, (page-1)*pageSize)
+	if err != nil {
+		http.Error(w, "failed", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	columnNames, err := rows.Columns()
+	if err != nil {
+		http.Error(w, "failed", http.StatusInternalServerError)
+		return
+	}
+	var data []map[string]any
+	for rows.Next() {
+		values := make([]any, len(columnNames))
+		pointers := make([]any, len(columnNames))
+		for i := range values {
+			pointers[i] = &values[i]
+		}
+		if rows.Scan(pointers...) != nil {
+			continue
+		}
+		item := make(map[string]any, len(columnNames))
+		for i, name := range columnNames {
+			item[name] = databaseValue(values[i])
+		}
+		data = append(data, item)
+	}
+	writeJSON(w, map[string]any{
+		"name": tableName,
+		"columns": columns,
+		"primary_key": primaryKey,
+		"page": page,
+		"page_size": pageSize,
+		"total": total,
+		"rows": data,
+	})
+}
+
+func (a *app) databaseTableExists(name string) bool {
+	var found string
+	err := a.db.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name=?", name).Scan(&found)
+	return err == nil && found == name
+}
+
+func (a *app) databaseTableColumns(name string) ([]databaseColumn, string) {
+	rows, err := a.db.Query("PRAGMA table_info(" + quoteSQLiteIdentifier(name) + ")")
+	if err != nil {
+		return nil, ""
+	}
+	defer rows.Close()
+	var columns []databaseColumn
+	primaryKey := ""
+	for rows.Next() {
+		var column databaseColumn
+		var notNull int
+		if rows.Scan(&column.CID, &column.Name, &column.Type, &notNull, &column.Default, &column.PrimaryKey) != nil {
+			continue
+		}
+		column.NotNull = notNull != 0
+		columns = append(columns, column)
+		if column.PrimaryKey > 0 && primaryKey == "" {
+			primaryKey = column.Name
+		}
+	}
+	return columns, primaryKey
+}
+
+func quoteSQLiteIdentifier(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+func databaseValue(value any) any {
+	if bytes, ok := value.([]byte); ok {
+		return string(bytes)
+	}
+	return value
+}
+
+func parsePositiveInt(value string, fallback int) int {
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 1 {
+		return fallback
+	}
+	return parsed
 }
 func (a *app) initAdmin(w http.ResponseWriter, r *http.Request) {
 	if setting(a.db, "system.initialized") == "true" {
