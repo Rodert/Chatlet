@@ -4,6 +4,8 @@ Chatlet 是一个基于 Go + SQLite 的轻量级、自托管在线客服系统�
 
 详细架构、数据库、API 和功能设计请查看 [docs/DESIGN.md](docs/DESIGN.md)。
 
+Cloudflare 域名、Nginx、HTTPS 证书和无源码挂载挂件的完整命令请查看 [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)。
+
 ## 1. 部署方式
 
 生产环境直接拉取 GHCR 最新镜像，不在服务器本地构建：
