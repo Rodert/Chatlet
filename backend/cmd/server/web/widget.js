@@ -31,7 +31,7 @@
     <div class="bubble">在线咨询</div>
     <div class="box" hidden>
       <div class="msgs"></div>
-      <div class="field"><label>邮箱（必填，用于接收客服回复）</label><input type="email" placeholder="you@example.com" autocomplete="email" required></div>
+      <div class="field"><label>邮箱（必填）</label><input type="email" placeholder="you@example.com" autocomplete="email" required></div>
       <div class="row"><textarea rows="2" placeholder="请输入消息"></textarea><button>发送</button></div>
       <div class="error" aria-live="polite"></div>
     </div>

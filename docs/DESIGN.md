@@ -352,7 +352,7 @@ services:
 
 访客挂件发送消息前必须填写有效邮箱。邮箱会随首条消息写入 `conversations.visitor_email`，后续同一访客发送消息时同步更新该字段。
 
-管理员登录默认启用 go-captcha 点击验证码。验证码由后端生成并保存短期挑战数据，登录接口会重新校验点击坐标。管理员可以在系统设置的“安全设置”中关闭登录验证码。
+管理员登录默认启用 go-captcha 滑块验证码。登录页只显示一个小型验证入口，点击后在弹窗中拖动拼图完成验证。验证码由后端生成并保存短期挑战数据，登录接口会重新校验滑块坐标。管理员可以在系统设置的“安全设置”中关闭登录验证码。
 
 SMTP 配置通过管理端 `/:admin_path/api/settings` 更新。常用配置键包括 `smtp.host`、`smtp.port`、`smtp.username`、`smtp.password`、`smtp.from_email`、`notify.admin_email_enabled`、`notify.admin_email_to` 和 `notify.visitor_email_enabled`。
 

@@ -24,12 +24,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang/freetype/truetype"
-	"github.com/wenlng/go-captcha-assets/bindata/chars"
-	"github.com/wenlng/go-captcha-assets/resources/fonts/fzshengsksjw"
 	"github.com/wenlng/go-captcha-assets/resources/imagesv2"
+	"github.com/wenlng/go-captcha-assets/resources/tiles"
 	"github.com/wenlng/go-captcha/v2/base/option"
-	"github.com/wenlng/go-captcha/v2/click"
+	"github.com/wenlng/go-captcha/v2/slide"
 	_ "modernc.org/sqlite"
 )
 
@@ -49,13 +47,13 @@ type app struct {
 	widgetVersion string
 	sessions      map[string]time.Time
 	mu            sync.Mutex
-	captcha       click.Captcha
+	captcha       slide.Captcha
 	captchaMu     sync.Mutex
 	captchaTokens map[string]loginCaptcha
 }
 
 type loginCaptcha struct {
-	dots      map[int]*click.Dot
+	block     *slide.Block
 	expiresAt time.Time
 }
 
@@ -142,24 +140,22 @@ func (a *app) command(args []string) {
 	}
 }
 
-func newLoginCaptcha() (click.Captcha, error) {
-	font, err := fzshengsksjw.GetFont()
-	if err != nil {
-		return nil, err
-	}
+func newLoginCaptcha() (slide.Captcha, error) {
 	backgrounds, err := imagesv2.GetImages()
 	if err != nil {
 		return nil, err
 	}
-	builder := click.NewBuilder(
-		click.WithImageSize(option.Size{Width: 320, Height: 180}),
-		click.WithRangeLen(option.RangeVal{Min: 5, Max: 6}),
-		click.WithRangeVerifyLen(option.RangeVal{Min: 2, Max: 3}),
+	graphs, err := tiles.GetTiles()
+	if err != nil {
+		return nil, err
+	}
+	builder := slide.NewBuilder(
+		slide.WithImageSize(option.Size{Width: 300, Height: 180}),
+		slide.WithRangeGraphSize(option.RangeVal{Min: 42, Max: 54}),
 	)
 	builder.SetResources(
-		click.WithChars(chars.GetAlphaChars()),
-		click.WithFonts([]*truetype.Font{font}),
-		click.WithBackgrounds(backgrounds),
+		slide.WithBackgrounds(backgrounds),
+		slide.WithGraphImages(graphs),
 	)
 	return builder.Make(), nil
 }
@@ -626,13 +622,13 @@ func (a *app) initAdmin(w http.ResponseWriter, r *http.Request) {
 func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username, Password, CaptchaID string
-		CaptchaPoints                 []struct{ X, Y int }
+		CaptchaX, CaptchaY            int
 	}
 	if !decode(r, &in) || in.Username != setting(a.db, "system.admin_username") || bcrypt.CompareHashAndPassword([]byte(setting(a.db, "system.admin_password_hash")), []byte(in.Password)) != nil {
 		writeJSONStatus(w, http.StatusUnauthorized, apiResponse{Error: "用户名或密码错误"})
 		return
 	}
-	if loginCaptchaEnabled(a.db) && !a.verifyLoginCaptcha(in.CaptchaID, in.CaptchaPoints) {
+	if loginCaptchaEnabled(a.db) && !a.verifyLoginCaptcha(in.CaptchaID, in.CaptchaX, in.CaptchaY) {
 		writeJSONStatus(w, http.StatusUnauthorized, apiResponse{Error: "验证码校验失败，请重新验证"})
 		return
 	}
@@ -664,45 +660,36 @@ func (a *app) generateLoginCaptcha(w http.ResponseWriter) {
 		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
 		return
 	}
-	thumb, err := data.GetThumbImage().ToBase64()
+	tile, err := data.GetTileImage().ToBase64()
 	if err != nil {
 		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
 		return
 	}
+	block := data.GetData()
 	id := randomString(32)
 	a.captchaMu.Lock()
-	a.captchaTokens[id] = loginCaptcha{dots: data.GetData(), expiresAt: time.Now().Add(5 * time.Minute)}
+	a.captchaTokens[id] = loginCaptcha{block: block, expiresAt: time.Now().Add(5 * time.Minute)}
 	a.captchaMu.Unlock()
-	writeJSON(w, map[string]any{"enabled": true, "captcha_id": id, "master_image": master, "thumb_image": thumb})
+	writeJSON(w, map[string]any{
+		"enabled": true, "captcha_id": id,
+		"master_image": master, "tile_image": tile,
+		"image_width": 300, "image_height": 180,
+		"tile_x": block.TileX, "tile_y": block.TileY,
+		"tile_width": block.Width, "tile_height": block.Height,
+	})
 }
 
-func (a *app) verifyLoginCaptcha(id string, points []struct{ X, Y int }) bool {
+func (a *app) verifyLoginCaptcha(id string, x, y int) bool {
 	a.captchaMu.Lock()
 	challenge, ok := a.captchaTokens[id]
 	delete(a.captchaTokens, id)
 	a.captchaMu.Unlock()
-	if !ok || time.Now().After(challenge.expiresAt) || len(points) != len(challenge.dots) {
+	if !ok || challenge.block == nil || time.Now().After(challenge.expiresAt) {
 		return false
 	}
-	used := map[int]bool{}
-	for _, point := range points {
-		matched := false
-		for index, dot := range challenge.dots {
-			if used[index] {
-				continue
-			}
-			if click.Validate(point.X, point.Y, dot.X, dot.Y, dot.Width, dot.Height, 6) {
-				used[index] = true
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false
-		}
-	}
-	return len(used) == len(challenge.dots)
+	return slide.Validate(x, y, challenge.block.X, challenge.block.Y, 8)
 }
+
 func (a *app) logout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie("chatlet_session"); e == nil {
 		a.mu.Lock()
