@@ -83,6 +83,7 @@
   let captchaX = 0;
   let captchaY = 0;
   let captchaVerified = false;
+  let pendingSend = false;
   emailInput.value = localStorage.getItem('chatlet-email:' + siteToken) || '';
   const base = new URL(script.src).origin;
 
@@ -134,17 +135,18 @@
     captchaTile.style.left = (captchaX * scale) + 'px';
     captchaHandle.style.left = (position * scale) + 'px';
     captchaModal.hidden = true;
+    if (pendingSend) {
+      pendingSend = false;
+      sendMessage();
+    }
   }
   bubble.onclick = () => { box.hidden = !box.hidden; if (!box.hidden) { error.textContent = ''; pull(); } };
-  sendButton.onclick = async () => {
+  async function sendMessage() {
     const content = textarea.value.trim();
     const email = emailInput.value.trim();
     if (!validEmail(email)) { error.textContent = '请输入有效邮箱 · Enter a valid email'; emailInput.focus(); return; }
     if (!content) { error.textContent = '请输入消息 · Enter a message'; return; }
-    if (!captchaVerified) {
-      try { if (!captchaData) await loadCaptcha(); openCaptcha(); } catch (e) { error.textContent = e.message; }
-      return;
-    }
+    if (!captchaVerified || !captchaData) return;
     sendButton.disabled = true;
     error.textContent = '';
     try {
@@ -159,6 +161,19 @@
       captchaVerified = false;
       pull();
     } finally { sendButton.disabled = false; }
+  }
+  sendButton.onclick = async () => {
+    const content = textarea.value.trim();
+    const email = emailInput.value.trim();
+    if (!validEmail(email)) { error.textContent = '请输入有效邮箱 · Enter a valid email'; emailInput.focus(); return; }
+    if (!content) { error.textContent = '请输入消息 · Enter a message'; return; }
+    if (!captchaVerified) {
+      pendingSend = true;
+      error.textContent = '请先完成验证码 · Complete the captcha to send';
+      try { if (!captchaData) await loadCaptcha(); openCaptcha(); } catch (e) { pendingSend = false; error.textContent = e.message; }
+      return;
+    }
+    sendMessage();
   };
   let dragging = false;
   captchaHandle.onpointerdown = (event) => { if (!captchaData || captchaVerified) return; dragging = true; captchaHandle.setPointerCapture(event.pointerId); event.preventDefault(); };
