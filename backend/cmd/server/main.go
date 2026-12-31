@@ -94,6 +94,7 @@ func main() {
 	mux.HandleFunc("/w/widget.js", a.widget)
 	mux.HandleFunc("/w/demo", a.demo)
 	mux.HandleFunc("/w/config", a.publicConfig)
+	mux.HandleFunc("/w/captcha", a.publicCaptcha)
 	mux.HandleFunc("/w/messages", a.publicMessages)
 	mux.HandleFunc("/w/email", a.publicEmail)
 	mux.HandleFunc("/", a.dynamic)
@@ -317,8 +318,25 @@ func (a *app) publicConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"id": id, "name": name, "welcome_msg": welcome, "widget_config": config})
 }
 
+func (a *app) publicCaptcha(w http.ResponseWriter, r *http.Request) {
+	publicHeaders(w, r)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	a.writeCaptcha(w)
+}
+
 func (a *app) publicMessages(w http.ResponseWriter, r *http.Request) {
 	publicHeaders(w, r)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method == "POST" {
 		a.createVisitorMessage(w, r)
 		return
@@ -330,12 +348,19 @@ func (a *app) publicMessages(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "method not allowed", 405)
 }
 func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
-	var in struct{ SiteToken, VisitorToken, Content, Email string }
+	var in struct {
+		SiteToken, VisitorToken, Content, Email, CaptchaID string
+		CaptchaX, CaptchaY int
+	}
 	if !decode(r, &in) || strings.TrimSpace(in.Content) == "" || !validEmail(in.Email) {
 		http.Error(w, "invalid payload", 400)
 		return
 	}
 	in.Email = strings.TrimSpace(in.Email)
+	if !a.verifyLoginCaptcha(in.CaptchaID, in.CaptchaX, in.CaptchaY) {
+		http.Error(w, "captcha verification failed", http.StatusUnauthorized)
+		return
+	}
 	var siteID int64
 	if err := a.db.QueryRow("SELECT id FROM sites WHERE site_token=?", in.SiteToken).Scan(&siteID); err != nil {
 		http.Error(w, "invalid site", 400)
@@ -679,6 +704,10 @@ func (a *app) generateLoginCaptcha(w http.ResponseWriter) {
 		writeJSON(w, map[string]any{"enabled": false})
 		return
 	}
+	a.writeCaptcha(w)
+}
+
+func (a *app) writeCaptcha(w http.ResponseWriter) {
 	data, err := a.captcha.Generate()
 	if err != nil {
 		http.Error(w, "captcha unavailable", http.StatusInternalServerError)

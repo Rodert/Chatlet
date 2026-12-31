@@ -27,15 +27,39 @@
       .row { display: flex; gap: 6px; margin-top: 8px; }
       .row textarea { flex: 1; }
       button { background: #2563eb; color: white; border: 0; border-radius: 6px; padding: 8px; }
+      button:disabled { opacity: .55; cursor: wait; }
       .error { color: #b42318; font-size: 12px; margin-top: 5px; min-height: 16px; }
+      .captcha-modal { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 16px; background: #0f172a66; }
+      .captcha-dialog { width: min(340px, calc(100vw - 32px)); padding: 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; box-shadow: 0 18px 50px #0f172a33; font: 14px system-ui; }
+      .captcha-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+      .captcha-close { padding: 0; background: transparent; color: #64748b; font-size: 22px; line-height: 1; }
+      .captcha-stage { position: relative; width: 300px; max-width: 100%; height: 180px; margin: auto; overflow: hidden; border-radius: 8px; background: #e2e8f0; }
+      .captcha-stage img { position: absolute; display: block; user-select: none; }
+      .captcha-stage #captchaMaster { inset: 0; width: 100%; height: 100%; }
+      .captcha-stage #captchaTile { z-index: 1; pointer-events: none; }
+      .captcha-slider { width: 300px; max-width: 100%; height: 42px; margin: 12px auto 8px; padding: 3px; border: 1px solid #d8e0eb; border-radius: 8px; background: #f8fafc; box-sizing: border-box; }
+      .captcha-track { position: relative; width: 100%; height: 100%; border-radius: 6px; background: #e8eef6; }
+      .captcha-track:after { content: '向右拖动 / Drag right'; position: absolute; inset: 0; display: grid; place-items: center; color: #94a3b8; font-size: 12px; pointer-events: none; }
+      .captcha-handle { position: absolute; z-index: 1; top: 0; left: 0; width: 42px; height: 36px; padding: 0; touch-action: none; }
+      .captcha-hint { margin: 8px 0; color: #64748b; font-size: 12px; text-align: center; }
+      .captcha-refresh { display: block; margin: 0 auto; background: #eef3fa; color: #334155; }
     </style>
-    <div class="bubble">在线咨询</div>
+    <div class="bubble">在线咨询 · Chat</div>
     <div class="box" hidden>
-      <div class="notice">消息留言板</div>
+      <div class="notice">消息留言板 · Message Board<br>留下消息后，客服会在后台查看并回复。<br>Leave a message and support will review it.</div>
       <div class="msgs"></div>
-      <div class="field"><label>邮箱（必填）</label><input type="email" placeholder="you@example.com" autocomplete="email" required></div>
-      <div class="row"><textarea rows="2" placeholder="请输入消息"></textarea><button>发送</button></div>
+      <div class="field"><label>邮箱（必填） · Email (required)</label><input type="email" placeholder="you@example.com" autocomplete="email" required></div>
+      <div class="row"><textarea rows="2" placeholder="请输入消息 · Enter your message"></textarea><button>发送 · Send</button></div>
       <div class="error" aria-live="polite"></div>
+    </div>
+    <div class="captcha-modal" hidden>
+      <div class="captcha-dialog">
+        <div class="captcha-head"><strong>安全验证 · Security check</strong><button class="captcha-close" type="button" aria-label="关闭 Close">×</button></div>
+        <div class="captcha-stage"><img id="captchaMaster" alt="验证码背景 Captcha background"><img id="captchaTile" alt="验证码拼图 Captcha piece"></div>
+        <div class="captcha-slider"><div class="captcha-track"><button class="captcha-handle" type="button" aria-label="拖动滑块 Drag slider">↔</button></div></div>
+        <div class="captcha-hint">拖动滑块完成验证 · Drag the slider to verify</div>
+        <button class="captcha-refresh" type="button">换一张 · Refresh</button>
+      </div>
     </div>
   `;
   document.body.appendChild(root);
@@ -45,17 +69,24 @@
   const messages = shadow.querySelector('.msgs');
   const emailInput = shadow.querySelector('input');
   const textarea = shadow.querySelector('textarea');
-  const sendButton = shadow.querySelector('button');
+  const sendButton = shadow.querySelector('.row button');
   const error = shadow.querySelector('.error');
+  const captchaModal = shadow.querySelector('.captcha-modal');
+  const captchaStage = shadow.querySelector('.captcha-stage');
+  const captchaMaster = shadow.querySelector('#captchaMaster');
+  const captchaTile = shadow.querySelector('#captchaTile');
+  const captchaTrack = shadow.querySelector('.captcha-track');
+  const captchaHandle = shadow.querySelector('.captcha-handle');
   let visitorToken = localStorage.getItem('chatlet:' + siteToken) || '';
   let afterID = 0;
+  let captchaData = null;
+  let captchaX = 0;
+  let captchaY = 0;
+  let captchaVerified = false;
   emailInput.value = localStorage.getItem('chatlet-email:' + siteToken) || '';
   const base = new URL(script.src).origin;
 
-  function validEmail(value) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 320;
-  }
-
+  function validEmail(value) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 320; }
   function appendMessage(message) {
     const row = document.createElement('div');
     row.className = 'message-row ' + (message.sender_type === 'admin' ? 'admin' : 'visitor');
@@ -65,58 +96,75 @@
     row.appendChild(content);
     messages.appendChild(row);
   }
-
   async function pull() {
     if (!visitorToken) return;
     const response = await fetch(base + '/w/messages?after_id=' + afterID, { headers: { 'X-Visitor-Token': visitorToken } });
     if (!response.ok) return;
-    const items = await response.json();
-    items.forEach((item) => {
-      afterID = item.id;
-      appendMessage(item);
-    });
+    (await response.json()).forEach((item) => { afterID = item.id; appendMessage(item); });
     messages.scrollTop = messages.scrollHeight;
   }
-
-  bubble.onclick = () => {
-    box.hidden = !box.hidden;
-    if (!box.hidden) {
-      error.textContent = '';
-      pull();
-    }
-  };
-
+  async function loadCaptcha() {
+    const response = await fetch(base + '/w/captcha');
+    if (!response.ok) throw new Error('验证码加载失败 · Captcha failed to load');
+    captchaData = await response.json();
+    captchaX = captchaData.tile_x;
+    captchaY = captchaData.tile_y;
+    captchaVerified = false;
+    captchaMaster.src = captchaData.master_image;
+    captchaTile.src = captchaData.tile_image;
+    requestAnimationFrame(resetCaptcha);
+  }
+  function resetCaptcha() {
+    if (!captchaData) return;
+    const scale = captchaStage.clientWidth / captchaData.image_width;
+    captchaTile.style.width = (captchaData.tile_width * scale) + 'px';
+    captchaTile.style.height = (captchaData.tile_height * scale) + 'px';
+    captchaTile.style.left = (captchaData.tile_x * scale) + 'px';
+    captchaTile.style.top = (captchaData.tile_y * scale) + 'px';
+    captchaHandle.style.left = '0px';
+  }
+  function openCaptcha() { captchaModal.hidden = false; requestAnimationFrame(resetCaptcha); }
+  function finishCaptcha(offset) {
+    const scale = captchaStage.clientWidth / captchaData.image_width;
+    const max = Math.max(0, captchaData.image_width - captchaData.tile_width - captchaData.tile_x);
+    const position = Math.max(0, Math.min(max, offset / scale));
+    captchaX = captchaData.tile_x + Math.round(position);
+    captchaY = captchaData.tile_y;
+    captchaVerified = true;
+    captchaTile.style.left = (captchaX * scale) + 'px';
+    captchaHandle.style.left = (position * scale) + 'px';
+    captchaModal.hidden = true;
+  }
+  bubble.onclick = () => { box.hidden = !box.hidden; if (!box.hidden) { error.textContent = ''; pull(); } };
   sendButton.onclick = async () => {
     const content = textarea.value.trim();
     const email = emailInput.value.trim();
-    if (!validEmail(email)) {
-      error.textContent = '请输入有效邮箱';
-      emailInput.focus();
+    if (!validEmail(email)) { error.textContent = '请输入有效邮箱 · Enter a valid email'; emailInput.focus(); return; }
+    if (!content) { error.textContent = '请输入消息 · Enter a message'; return; }
+    if (!captchaVerified) {
+      try { if (!captchaData) await loadCaptcha(); openCaptcha(); } catch (e) { error.textContent = e.message; }
       return;
     }
-    if (!content) return;
     sendButton.disabled = true;
     error.textContent = '';
     try {
-      const response = await fetch(base + '/w/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ SiteToken: siteToken, VisitorToken: visitorToken, Email: email, Content: content }),
-      });
-      if (!response.ok) {
-        error.textContent = '发送失败，请稍后重试';
-        return;
-      }
+      const response = await fetch(base + '/w/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ SiteToken: siteToken, VisitorToken: visitorToken, Email: email, Content: content, CaptchaID: captchaData.captcha_id, CaptchaX: captchaX, CaptchaY: captchaY }) });
+      if (!response.ok) { error.textContent = response.status === 401 ? '验证码无效，请重新验证 · Invalid captcha, please try again' : '发送失败，请稍后重试 · Send failed, please try again'; captchaData = null; captchaVerified = false; return; }
       const data = await response.json();
       visitorToken = data.visitor_token;
       localStorage.setItem('chatlet:' + siteToken, visitorToken);
       localStorage.setItem('chatlet-email:' + siteToken, email);
       textarea.value = '';
+      captchaData = null;
+      captchaVerified = false;
       pull();
-    } finally {
-      sendButton.disabled = false;
-    }
+    } finally { sendButton.disabled = false; }
   };
-
+  let dragging = false;
+  captchaHandle.onpointerdown = (event) => { if (!captchaData || captchaVerified) return; dragging = true; captchaHandle.setPointerCapture(event.pointerId); event.preventDefault(); };
+  captchaHandle.onpointermove = (event) => { if (!dragging) return; const rect = captchaTrack.getBoundingClientRect(); const position = Math.max(0, Math.min(captchaTrack.clientWidth - captchaHandle.clientWidth, event.clientX - rect.left - captchaHandle.clientWidth / 2)); captchaHandle.style.left = position + 'px'; const scale = captchaStage.clientWidth / captchaData.image_width; captchaTile.style.left = (captchaData.tile_x * scale + position) + 'px'; };
+  captchaHandle.onpointerup = () => { if (dragging) { dragging = false; finishCaptcha(parseFloat(captchaHandle.style.left) || 0); } };
+  shadow.querySelector('.captcha-close').onclick = () => { captchaModal.hidden = true; };
+  shadow.querySelector('.captcha-refresh').onclick = async () => { try { await loadCaptcha(); openCaptcha(); } catch (e) { error.textContent = e.message; } };
   setInterval(pull, 10000);
 })();

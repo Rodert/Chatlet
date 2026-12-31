@@ -233,6 +233,8 @@ CREATE INDEX idx_msg_conv_id ON messages(conversation_id, id ASC);
 ### 7.1 访客公开接口（固定前缀 `/w`，受 `site_token` + Origin + IP 限流保护）
 
 * `GET  /w/widget.js` — 返回内嵌的轻量挂件脚本（带缓存头）
+* `GET  /w/captcha` — 生成访客发送消息前使用的一次性滑块验证码
+* `POST /w/messages` — 访客发送消息时必须提交并通过一次性滑块验证码
 * `GET  /w/config?site_token=xxx` — 获取该站点的挂件样式、欢迎语及拉取频率
 * `POST /w/messages` — 发送消息（无 `visitor_token` 时自动创建会话并签发新 Token）
 * `GET  /w/messages?after_id=0` — 携带 `X-Visitor-Token` 增量拉取新消息，并刷新 `last_visitor_seen`
