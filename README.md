@@ -90,6 +90,125 @@ docker compose exec -e CHATLET_ADMIN_PASSWORD chatlet /app/chatlet reset-admin -
 docker compose exec chatlet /app/chatlet reset-admin --regen-path
 ```
 
+## 5. Cloudflare 域名部署
+
+下面的命令适用于 Ubuntu 22.04/24.04。示例使用 `support.example.com` 作为 Chatlet 后台域名。部署时请把命令中的示例域名替换成你的域名，业务网站不需要修改源码。
+
+先在 Cloudflare DNS 中添加一条 A 记录，将 `support.example.com` 指向服务器公网 IP，并打开橙色云朵。服务器安全组需要放行 TCP 80、443。
+
+### 安装 Docker、Nginx 和证书工具
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git nginx certbot python3-certbot-nginx
+curl -fsSL https://get.docker.com | sudo sh
+sudo apt-get install -y docker-compose-plugin
+sudo systemctl enable --now docker
+sudo systemctl enable --now nginx
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw reload
+```
+
+### 拉取并启动 Chatlet
+
+```bash
+sudo mkdir -p /opt/chatlet
+sudo chown -R "$USER":"$USER" /opt/chatlet
+git clone https://github.com/Rodert/Chatlet.git /opt/chatlet
+cd /opt/chatlet
+sudo docker compose pull
+sudo docker compose up -d
+sudo docker compose ps
+```
+
+### 创建 Nginx 反向代理
+
+```bash
+sudo tee /etc/nginx/sites-available/chatlet.conf >/dev/null <<'NGINX'
+server {
+    listen 80;
+    listen [::]:80;
+    server_name support.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+NGINX
+sudo ln -sfn /etc/nginx/sites-available/chatlet.conf /etc/nginx/sites-enabled/chatlet.conf
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+### 申请 HTTPS 证书
+
+```bash
+sudo certbot --nginx -d support.example.com --non-interactive --agree-tos --register-unsafely-without-email --redirect
+```
+
+```bash
+sudo systemctl enable --now certbot.timer
+sudo certbot renew --dry-run
+```
+
+然后在 Cloudflare 控制台的 `SSL/TLS` 中选择 `Full (strict)`。
+
+### 查询后台地址
+
+```bash
+cd /opt/chatlet
+sudo docker compose exec chatlet /app/chatlet info
+```
+
+`info` 输出中的 `manager-xxxxxxxx` 是后台安全入口，完整地址为：
+
+```text
+https://support.example.com/manager-xxxxxxxx
+```
+
+### 重置管理员密码
+
+```bash
+cd /opt/chatlet
+CHATLET_ADMIN_PASSWORD='请替换成新的八位以上密码' sudo docker compose exec -e CHATLET_ADMIN_PASSWORD chatlet /app/chatlet reset-admin --password
+```
+
+### 不修改业务网站源码挂载挂件
+
+在 Cloudflare 控制台选择业务网站，打开 `Zaraz`，添加自定义 HTML 或脚本工具，触发条件选择所有页面的 Pageview，然后发布下面的脚本。`site_token` 从 Chatlet 后台的站点管理页面复制：
+
+```html
+<script
+  src="https://support.example.com/w/widget.js?v=1"
+  data-site-token="你的站点Token">
+</script>
+```
+
+用户端测试页面：
+
+```text
+https://support.example.com/w/demo?site_token=你的站点Token
+```
+
+### 更新部署
+
+```bash
+cd /opt/chatlet
+git pull origin main
+sudo docker compose pull
+sudo docker compose up -d
+sudo docker image prune -f
+```
+
 ## V1 范围
 
 当前只开发 V1。V2、V3 已延期，暂不开发。

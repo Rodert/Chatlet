@@ -1,6 +1,6 @@
 # Cloudflare 部署
 
-下面的命令适用于 Ubuntu 22.04/24.04。示例域名按当前规划使用 `support1.chongplus.plus`，业务网站是 `chat1.chongplus.plus`。
+下面的命令适用于 Ubuntu 22.04/24.04。示例域名按当前规划使用 `support.example.com`，业务网站是 `www.example.com`。
 
 ## 1. Cloudflare DNS
 
@@ -56,7 +56,7 @@ sudo tee /etc/nginx/sites-available/chatlet.conf >/dev/null <<'NGINX'
 server {
     listen 80;
     listen [::]:80;
-    server_name support1.chongplus.plus;
+    server_name support.example.com;
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -81,7 +81,7 @@ sudo systemctl reload nginx
 Cloudflare DNS 记录生效后执行：
 
 ```bash
-sudo certbot --nginx -d support1.chongplus.plus --non-interactive --agree-tos --register-unsafely-without-email --redirect
+sudo certbot --nginx -d support.example.com --non-interactive --agree-tos --register-unsafely-without-email --redirect
 ```
 
 检查自动续期：
@@ -107,7 +107,7 @@ sudo docker compose exec chatlet /app/chatlet info
 命令输出的 `manager-xxxxxxxx` 是后台安全入口。实际后台地址按下面格式拼接：
 
 ```text
-https://support1.chongplus.plus/manager-xxxxxxxx
+https://support.example.com/manager-xxxxxxxx
 ```
 
 忘记密码时执行：
@@ -122,22 +122,22 @@ CHATLET_ADMIN_PASSWORD='请替换成新的八位以上密码' sudo docker compos
 打开后台的站点管理页面：
 
 ```text
-https://support1.chongplus.plus/manager-xxxxxxxx/sites
+https://support.example.com/manager-xxxxxxxx/sites
 ```
 
-创建站点时填入 `chat1.chongplus.plus`，保存后复制页面生成的挂件代码。用户端测试页面如下：
+创建站点时填入 `www.example.com`，保存后复制页面生成的挂件代码。用户端测试页面如下：
 
 ```text
-https://support1.chongplus.plus/w/demo?site_token=你的站点Token
+https://support.example.com/w/demo?site_token=你的站点Token
 ```
 
 ## 9. 不改业务网站源码，通过 Cloudflare 挂载挂件
 
-在 `chat1.chongplus.plus` 的 Cloudflare 控制台打开 `Zaraz`，新建自定义 HTML 或自定义脚本工具，粘贴下面脚本并替换站点 Token，触发条件选择所有页面的 Pageview，保存并发布：
+在 `www.example.com` 的 Cloudflare 控制台打开 `Zaraz`，新建自定义 HTML 或自定义脚本工具，粘贴下面脚本并替换站点 Token，触发条件选择所有页面的 Pageview，保存并发布：
 
 ```html
 <script
-  src="https://support1.chongplus.plus/w/widget.js?v=1"
+  src="https://support.example.com/w/widget.js?v=1"
   data-site-token="你的站点Token">
 </script>
 ```
