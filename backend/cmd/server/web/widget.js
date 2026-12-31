@@ -9,6 +9,7 @@
   shadow.innerHTML = `
     <style>
       :host { all: initial; }
+      [hidden] { display: none !important; }
       .bubble { position: fixed; right: 20px; bottom: 20px; background: #2563eb; color: white; border-radius: 999px; padding: 14px 18px; font: 14px system-ui; cursor: pointer; z-index: 2147483647; }
       .box { position: fixed; right: 20px; bottom: 76px; width: 300px; background: white; border: 1px solid #ddd; border-radius: 12px; box-shadow: 0 8px 30px #0003; padding: 14px; font: 14px system-ui; z-index: 2147483647; }
       .notice { margin-bottom: 8px; padding: 9px 10px; border: 1px solid #dbeafe; border-radius: 8px; background: #eff6ff; color: #475569; font-size: 12px; line-height: 1.5; }
@@ -179,7 +180,12 @@
   captchaHandle.onpointerdown = (event) => { if (!captchaData || captchaVerified) return; dragging = true; captchaHandle.setPointerCapture(event.pointerId); event.preventDefault(); };
   captchaHandle.onpointermove = (event) => { if (!dragging) return; const rect = captchaTrack.getBoundingClientRect(); const position = Math.max(0, Math.min(captchaTrack.clientWidth - captchaHandle.clientWidth, event.clientX - rect.left - captchaHandle.clientWidth / 2)); captchaHandle.style.left = position + 'px'; const scale = captchaStage.clientWidth / captchaData.image_width; captchaTile.style.left = (captchaData.tile_x * scale + position) + 'px'; };
   captchaHandle.onpointerup = () => { if (dragging) { dragging = false; finishCaptcha(parseFloat(captchaHandle.style.left) || 0); } };
-  shadow.querySelector('.captcha-close').onclick = () => { captchaModal.hidden = true; };
+  function closeCaptcha() {
+    captchaModal.hidden = true;
+    pendingSend = false;
+  }
+  shadow.querySelector('.captcha-close').onclick = closeCaptcha;
+  captchaModal.onclick = (event) => { if (event.target === captchaModal) closeCaptcha(); };
   shadow.querySelector('.captcha-refresh').onclick = async () => { try { await loadCaptcha(); openCaptcha(); } catch (e) { error.textContent = e.message; } };
   setInterval(pull, 10000);
 })();
