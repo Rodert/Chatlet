@@ -31,7 +31,7 @@
     </style>
     <div class="bubble">在线咨询</div>
     <div class="box" hidden>
-      <div class="notice">留言板：消息提交后会进入客服后台，由客服查看后再回复，这里不是实时聊天窗口。</div>
+      <div class="notice">消息留言板</div>
       <div class="msgs"></div>
       <div class="field"><label>邮箱（必填）</label><input type="email" placeholder="you@example.com" autocomplete="email" required></div>
       <div class="row"><textarea rows="2" placeholder="请输入消息"></textarea><button>发送</button></div>
