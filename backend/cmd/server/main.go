@@ -24,14 +24,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/golang/freetype/truetype"
+	"github.com/wenlng/go-captcha-assets/bindata/chars"
+	"github.com/wenlng/go-captcha-assets/resources/fonts/fzshengsksjw"
+	"github.com/wenlng/go-captcha-assets/resources/imagesv2"
+	"github.com/wenlng/go-captcha/v2/base/option"
+	"github.com/wenlng/go-captcha/v2/click"
 	_ "modernc.org/sqlite"
 )
 
 var (
-	buildCommit = "dev"
+	buildCommit  = "dev"
 	buildVersion = "dev"
-	buildTime = "unknown"
-	buildImage = "local"
+	buildTime    = "unknown"
+	buildImage   = "local"
 )
 
 //go:embed web/*
@@ -43,6 +49,14 @@ type app struct {
 	widgetVersion string
 	sessions      map[string]time.Time
 	mu            sync.Mutex
+	captcha       click.Captcha
+	captchaMu     sync.Mutex
+	captchaTokens map[string]loginCaptcha
+}
+
+type loginCaptcha struct {
+	dots      map[int]*click.Dot
+	expiresAt time.Time
 }
 
 type apiResponse struct {
@@ -73,7 +87,11 @@ func main() {
 		a.command(os.Args[1:])
 		return
 	}
-	a := &app{db: db, adminPath: adminPath, widgetVersion: strconv.FormatInt(time.Now().Unix(), 10), sessions: map[string]time.Time{}}
+	captcha, captchaErr := newLoginCaptcha()
+	if captchaErr != nil {
+		log.Fatal(captchaErr)
+	}
+	a := &app{db: db, adminPath: adminPath, widgetVersion: strconv.FormatInt(time.Now().Unix(), 10), sessions: map[string]time.Time{}, captcha: captcha, captchaTokens: map[string]loginCaptcha{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/w/widget.js", a.widget)
 	mux.HandleFunc("/w/demo", a.demo)
@@ -122,6 +140,28 @@ func (a *app) command(args []string) {
 	default:
 		fmt.Println("用法: chatlet info | reset-admin --regen-path | reset-admin --password")
 	}
+}
+
+func newLoginCaptcha() (click.Captcha, error) {
+	font, err := fzshengsksjw.GetFont()
+	if err != nil {
+		return nil, err
+	}
+	backgrounds, err := imagesv2.GetImages()
+	if err != nil {
+		return nil, err
+	}
+	builder := click.NewBuilder(
+		click.WithImageSize(option.Size{Width: 320, Height: 180}),
+		click.WithRangeLen(option.RangeVal{Min: 5, Max: 6}),
+		click.WithRangeVerifyLen(option.RangeVal{Min: 2, Max: 3}),
+	)
+	builder.SetResources(
+		click.WithChars(chars.GetAlphaChars()),
+		click.WithFonts([]*truetype.Font{font}),
+		click.WithBackgrounds(backgrounds),
+	)
+	return builder.Make(), nil
 }
 
 func (a *app) printInfo() {
@@ -359,7 +399,11 @@ func (a *app) publicEmail(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) adminAPI(w http.ResponseWriter, r *http.Request, endpoint string) {
 	if endpoint == "status" && r.Method == "GET" {
-		writeJSON(w, map[string]any{"initialized": setting(a.db, "system.initialized") == "true", "authenticated": a.authenticated(r)})
+		writeJSON(w, map[string]any{"initialized": setting(a.db, "system.initialized") == "true", "authenticated": a.authenticated(r), "login_captcha_enabled": loginCaptchaEnabled(a.db)})
+		return
+	}
+	if endpoint == "captcha" && r.Method == "GET" {
+		a.generateLoginCaptcha(w)
 		return
 	}
 	if endpoint == "init" && r.Method == "POST" {
@@ -409,12 +453,13 @@ func (a *app) adminAPI(w http.ResponseWriter, r *http.Request, endpoint string) 
 }
 
 type databaseColumn struct {
-		CID       int    `json:"cid"`
-		Name      string `json:"name"`
-		Type      string `json:"type"`
-		NotNull   bool   `json:"notnull"`
-		Default   any    `json:"default"`
-		PrimaryKey int   `json:"primary_key"`
+	CID        int    `json:"cid"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	NotNull    bool   `json:"notnull"`
+	Default    any    `json:"default"`
+	PrimaryKey int    `json:"primary_key"`
+	Comment    string `json:"comment"`
 }
 
 func (a *app) listDatabaseTables(w http.ResponseWriter) {
@@ -432,7 +477,7 @@ func (a *app) listDatabaseTables(w http.ResponseWriter) {
 		}
 		var count int64
 		quoted := quoteSQLiteIdentifier(name)
-		if a.db.QueryRow("SELECT COUNT(*) FROM " + quoted).Scan(&count) != nil {
+		if a.db.QueryRow("SELECT COUNT(*) FROM "+quoted).Scan(&count) != nil {
 			count = 0
 		}
 		out = append(out, map[string]any{"name": name, "row_count": count})
@@ -494,13 +539,13 @@ func (a *app) inspectDatabaseTable(w http.ResponseWriter, r *http.Request, encod
 		data = append(data, item)
 	}
 	writeJSON(w, map[string]any{
-		"name": tableName,
-		"columns": columns,
+		"name":        tableName,
+		"columns":     columns,
 		"primary_key": primaryKey,
-		"page": page,
-		"page_size": pageSize,
-		"total": total,
-		"rows": data,
+		"page":        page,
+		"page_size":   pageSize,
+		"total":       total,
+		"rows":        data,
 	})
 }
 
@@ -525,12 +570,23 @@ func (a *app) databaseTableColumns(name string) ([]databaseColumn, string) {
 			continue
 		}
 		column.NotNull = notNull != 0
+		column.Comment = databaseColumnComment(name, column.Name)
 		columns = append(columns, column)
 		if column.PrimaryKey > 0 && primaryKey == "" {
 			primaryKey = column.Name
 		}
 	}
 	return columns, primaryKey
+}
+
+func databaseColumnComment(table, column string) string {
+	comments := map[string]map[string]string{
+		"settings":      {"key": "设置项名称", "value": "设置项值", "updated_at": "最后更新时间"},
+		"sites":         {"id": "站点主键", "name": "站点名称", "site_token": "访客挂件访问令牌", "allowed_origins": "允许的来源域名", "welcome_msg": "访客端欢迎语", "widget_config": "挂件配置 JSON", "created_at": "创建时间"},
+		"conversations": {"id": "会话主键", "site_id": "所属站点 ID", "visitor_token": "访客会话令牌", "visitor_email": "访客邮箱", "visitor_ip": "访客 IP 地址", "user_agent": "访客浏览器标识", "status": "会话状态", "unread_admin": "管理员未读消息数", "last_visitor_seen": "访客最后查看时间", "last_admin_mail_at": "最后一次管理员邮件时间", "last_message_at": "最后消息时间", "created_at": "创建时间"},
+		"messages":      {"id": "消息主键", "conversation_id": "所属会话 ID", "sender_type": "发送者类型", "content": "消息正文", "created_at": "创建时间"},
+	}
+	return comments[table][column]
 }
 
 func quoteSQLiteIdentifier(name string) string {
@@ -568,9 +624,16 @@ func (a *app) initAdmin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 func (a *app) login(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Username, Password string }
+	var in struct {
+		Username, Password, CaptchaID string
+		CaptchaPoints                 []struct{ X, Y int }
+	}
 	if !decode(r, &in) || in.Username != setting(a.db, "system.admin_username") || bcrypt.CompareHashAndPassword([]byte(setting(a.db, "system.admin_password_hash")), []byte(in.Password)) != nil {
 		writeJSONStatus(w, http.StatusUnauthorized, apiResponse{Error: "用户名或密码错误"})
+		return
+	}
+	if loginCaptchaEnabled(a.db) && !a.verifyLoginCaptcha(in.CaptchaID, in.CaptchaPoints) {
+		writeJSONStatus(w, http.StatusUnauthorized, apiResponse{Error: "验证码校验失败，请重新验证"})
 		return
 	}
 	token := randomString(48)
@@ -579,6 +642,66 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "chatlet_session", Value: token, HttpOnly: true, SameSite: http.SameSiteLaxMode, Path: "/"})
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func loginCaptchaEnabled(db *sql.DB) bool {
+	value := setting(db, "security.login_captcha_enabled")
+	return value == "" || value == "true"
+}
+
+func (a *app) generateLoginCaptcha(w http.ResponseWriter) {
+	if !loginCaptchaEnabled(a.db) {
+		writeJSON(w, map[string]any{"enabled": false})
+		return
+	}
+	data, err := a.captcha.Generate()
+	if err != nil {
+		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
+		return
+	}
+	master, err := data.GetMasterImage().ToBase64()
+	if err != nil {
+		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
+		return
+	}
+	thumb, err := data.GetThumbImage().ToBase64()
+	if err != nil {
+		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
+		return
+	}
+	id := randomString(32)
+	a.captchaMu.Lock()
+	a.captchaTokens[id] = loginCaptcha{dots: data.GetData(), expiresAt: time.Now().Add(5 * time.Minute)}
+	a.captchaMu.Unlock()
+	writeJSON(w, map[string]any{"enabled": true, "captcha_id": id, "master_image": master, "thumb_image": thumb})
+}
+
+func (a *app) verifyLoginCaptcha(id string, points []struct{ X, Y int }) bool {
+	a.captchaMu.Lock()
+	challenge, ok := a.captchaTokens[id]
+	delete(a.captchaTokens, id)
+	a.captchaMu.Unlock()
+	if !ok || time.Now().After(challenge.expiresAt) || len(points) != len(challenge.dots) {
+		return false
+	}
+	used := map[int]bool{}
+	for _, point := range points {
+		matched := false
+		for index, dot := range challenge.dots {
+			if used[index] {
+				continue
+			}
+			if click.Validate(point.X, point.Y, dot.X, dot.Y, dot.Width, dot.Height, 6) {
+				used[index] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return len(used) == len(challenge.dots)
 }
 func (a *app) logout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie("chatlet_session"); e == nil {
@@ -823,6 +946,9 @@ func (a *app) listSettings(w http.ResponseWriter) {
 		var k, v string
 		rows.Scan(&k, &v)
 		out[k] = v
+	}
+	if out["security.login_captcha_enabled"] == "" {
+		out["security.login_captcha_enabled"] = "true"
 	}
 	writeJSON(w, out)
 }

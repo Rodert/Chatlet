@@ -100,10 +100,12 @@ docker compose exec chatlet /app/chatlet reset-admin --regen-path
 - [x] 动态管理入口
 - [x] 首次管理员初始化
 - [x] 管理员登录、退出和会话 Cookie
+- [x] 登录页 go-captcha 行为验证码，可在系统设置的安全设置中开关
 - [x] 管理员信息查询命令
 - [x] 管理员密码重置命令
 - [x] 管理后台独立路由 `/inbox`、`/sites`、`/settings`、`/database`
 - [x] 数据库管理，查看表结构和按主键倒序分页查看数据
+- [x] 数据库字段备注说明
 - [x] 站点创建、查询和删除
 - [x] 访客端 Shadow DOM 挂件
 - [x] 访客匿名 Token 会话
