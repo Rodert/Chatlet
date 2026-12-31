@@ -224,9 +224,30 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS sites (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, site_token TEXT NOT NULL UNIQUE, allowed_origins TEXT DEFAULT '*', welcome_msg TEXT DEFAULT '您好，请问有什么可以帮您？', widget_config TEXT DEFAULT '{}', created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS conversations (id INTEGER PRIMARY KEY AUTOINCREMENT, site_id INTEGER NOT NULL, visitor_token TEXT NOT NULL UNIQUE, visitor_email TEXT DEFAULT '', visitor_ip TEXT DEFAULT '', user_agent TEXT DEFAULT '', status TEXT DEFAULT 'open', unread_admin INTEGER DEFAULT 0, last_visitor_seen INTEGER DEFAULT 0, last_admin_mail_at INTEGER DEFAULT 0, last_message_at INTEGER NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(site_id) REFERENCES sites(id));
 CREATE INDEX IF NOT EXISTS idx_conv_site_last ON conversations(site_id,last_message_at DESC);
-CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, sender_type TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(conversation_id) REFERENCES conversations(id));
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, sender_type TEXT NOT NULL, content TEXT NOT NULL, visitor_email TEXT DEFAULT '', created_at INTEGER NOT NULL, FOREIGN KEY(conversation_id) REFERENCES conversations(id));
 CREATE INDEX IF NOT EXISTS idx_msg_conv_id ON messages(conversation_id,id ASC);`)
-	return err
+	if err != nil {
+		return err
+	}
+	var hasVisitorEmail bool
+	rows, queryErr := db.Query("PRAGMA table_info(messages)")
+	if queryErr == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var cid, notNull, pk int
+			var name, columnType string
+			var defaultValue any
+			if rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk) == nil && name == "visitor_email" {
+				hasVisitorEmail = true
+			}
+		}
+	}
+	if !hasVisitorEmail {
+		if _, err = db.Exec("ALTER TABLE messages ADD COLUMN visitor_email TEXT DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *app) dynamic(w http.ResponseWriter, r *http.Request) {
@@ -339,7 +360,7 @@ func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		_, _ = tx.Exec("UPDATE conversations SET visitor_email=?,last_message_at=?,unread_admin=unread_admin+1,status='open' WHERE id=?", in.Email, now, convID)
 	}
-	_, err := tx.Exec("INSERT INTO messages(conversation_id,sender_type,content,created_at) VALUES(?,?,?,?)", convID, "visitor", strings.TrimSpace(in.Content), now)
+	_, err := tx.Exec("INSERT INTO messages(conversation_id,sender_type,content,visitor_email,created_at) VALUES(?,?,?,?,?)", convID, "visitor", strings.TrimSpace(in.Content), in.Email, now)
 	if err != nil {
 		tx.Rollback()
 		http.Error(w, "failed", 500)
@@ -365,7 +386,7 @@ func (a *app) readVisitorMessages(w http.ResponseWriter, r *http.Request) {
 	if after == "" {
 		after = "0"
 	}
-	rows, err := a.db.Query("SELECT m.id,m.sender_type,m.content,m.created_at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.visitor_token=? AND m.id>? ORDER BY m.id", token, after)
+	rows, err := a.db.Query("SELECT m.id,m.sender_type,m.content,m.visitor_email,m.created_at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.visitor_token=? AND m.id>? ORDER BY m.id", token, after)
 	if err != nil {
 		http.Error(w, "failed", 500)
 		return
@@ -374,10 +395,10 @@ func (a *app) readVisitorMessages(w http.ResponseWriter, r *http.Request) {
 	var out []map[string]any
 	for rows.Next() {
 		var id int64
-		var sender, content string
+		var sender, content, email string
 		var created int64
-		rows.Scan(&id, &sender, &content, &created)
-		out = append(out, map[string]any{"id": id, "sender_type": sender, "content": content, "created_at": created})
+		rows.Scan(&id, &sender, &content, &email, &created)
+		out = append(out, map[string]any{"id": id, "sender_type": sender, "content": content, "visitor_email": email, "created_at": created})
 	}
 	_, _ = a.db.Exec("UPDATE conversations SET last_visitor_seen=? WHERE visitor_token=?", time.Now().Unix(), token)
 	writeJSON(w, out)
@@ -588,7 +609,7 @@ func databaseColumnComment(table, column string) string {
 		"settings":      {"key": "设置项名称", "value": "设置项值", "updated_at": "最后更新时间"},
 		"sites":         {"id": "站点主键", "name": "站点名称", "site_token": "访客挂件访问令牌", "allowed_origins": "允许的来源域名", "welcome_msg": "访客端欢迎语", "widget_config": "挂件配置 JSON", "created_at": "创建时间"},
 		"conversations": {"id": "会话主键", "site_id": "所属站点 ID", "visitor_token": "访客会话令牌", "visitor_email": "访客邮箱", "visitor_ip": "访客 IP 地址", "user_agent": "访客浏览器标识", "status": "会话状态", "unread_admin": "管理员未读消息数", "last_visitor_seen": "访客最后查看时间", "last_admin_mail_at": "最后一次管理员邮件时间", "last_message_at": "最后消息时间", "created_at": "创建时间"},
-		"messages":      {"id": "消息主键", "conversation_id": "所属会话 ID", "sender_type": "发送者类型", "content": "消息正文", "created_at": "创建时间"},
+		"messages":      {"id": "消息主键", "conversation_id": "所属会话 ID", "sender_type": "发送者类型", "content": "消息正文", "visitor_email": "本条访客消息提交时的邮箱", "created_at": "创建时间"},
 	}
 	return comments[table][column]
 }
@@ -784,7 +805,7 @@ func (a *app) listConversations(w http.ResponseWriter) {
 	writeJSON(w, out)
 }
 func (a *app) listMessages(w http.ResponseWriter, id string) {
-	rows, err := a.db.Query("SELECT id,sender_type,content,created_at FROM messages WHERE conversation_id=? ORDER BY id", id)
+	rows, err := a.db.Query("SELECT id,sender_type,content,visitor_email,created_at FROM messages WHERE conversation_id=? ORDER BY id", id)
 	if err != nil {
 		http.Error(w, "failed", 500)
 		return
@@ -793,9 +814,9 @@ func (a *app) listMessages(w http.ResponseWriter, id string) {
 	var out []map[string]any
 	for rows.Next() {
 		var mid, created int64
-		var sender, content string
-		rows.Scan(&mid, &sender, &content, &created)
-		out = append(out, map[string]any{"id": mid, "sender_type": sender, "content": content, "created_at": created})
+		var sender, content, email string
+		rows.Scan(&mid, &sender, &content, &email, &created)
+		out = append(out, map[string]any{"id": mid, "sender_type": sender, "content": content, "visitor_email": email, "created_at": created})
 	}
 	_, _ = a.db.Exec("UPDATE conversations SET unread_admin=0 WHERE id=?", id)
 	writeJSON(w, out)
@@ -807,7 +828,7 @@ func (a *app) reply(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	now := time.Now().Unix()
-	_, err := a.db.Exec("INSERT INTO messages(conversation_id,sender_type,content,created_at) VALUES(?,?,?,?)", id, "admin", strings.TrimSpace(in.Content), now)
+	_, err := a.db.Exec("INSERT INTO messages(conversation_id,sender_type,content,visitor_email,created_at) VALUES(?,?,?,?,?)", id, "admin", strings.TrimSpace(in.Content), "", now)
 	if err != nil {
 		http.Error(w, "failed", 500)
 		return
