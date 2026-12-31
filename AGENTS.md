@@ -43,4 +43,4 @@
 - 新增文档前先判断归属。项目入口信息进 README，设计细节进 `docs/`，本地运行说明进 `docker-compose.local.md`。
 - 修改功能后同步更新 README 的 V1 功能清单。已完成项打 `[x]`，当前未完成或延期项打 `[ ]`，不能用文字描述代替状态。
 - `chatlet info` 必须保持为只读诊断命令，不得启动 HTTP 监听。发布镜像时通过 Docker build args 注入 commit、版本、构建时间和镜像标识，修改发布流程时同步保持这些信息可查询。
-- 每次推送 `main` 都要并行构建 Docker 镜像和裸机包。裸机包至少覆盖 Linux amd64、Linux arm64、macOS amd64、macOS arm64、Windows amd64 和 Windows arm64，并汇总到滚动的 `main-latest` GitHub Release。
+- 每次推送 `main` 都要并行构建 Docker 镜像和裸机包。裸机包至少覆盖 Linux amd64、Linux arm64、macOS amd64、macOS arm64、Windows amd64 和 Windows arm64，并为每个 commit 创建独立的 GitHub Release，不覆盖之前的 Release。

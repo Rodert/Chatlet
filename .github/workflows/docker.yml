@@ -130,7 +130,7 @@ jobs:
           retention-days: 14
 
   release:
-    name: Update main branch release
+    name: Create main commit release
     if: github.ref == 'refs/heads/main'
     needs: bare-metal
     runs-on: ubuntu-latest
@@ -142,14 +142,14 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Update rolling GitHub Release
+      - name: Create GitHub Release for this commit
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: main-latest
+          tag_name: main-${{ github.sha }}
           target_commitish: ${{ github.sha }}
-          name: Chatlet main latest
+          name: Chatlet main ${{ github.sha }}
           body: |
-            This rolling release is updated from every push to `main`.
+            This release contains the bare-metal packages built from this `main` commit.
 
             Commit: `${{ github.sha }}`
           prerelease: true

@@ -32,7 +32,7 @@ docker compose up -d
 
 ### 裸机部署
 
-每次推送到 `main` 分支都会并行构建裸机安装包，并更新 GitHub Releases 中的 `Chatlet main latest` 预发布版本。当前提供以下平台包：Linux amd64、Linux arm64、macOS amd64、macOS arm64、Windows amd64 和 Windows arm64。
+每次推送到 `main` 分支都会并行构建裸机安装包，并创建一个独立的 GitHub Release。每个 Release 使用对应 commit 的短 ID 标识，不会覆盖之前的构建。当前提供以下平台包：Linux amd64、Linux arm64、macOS amd64、macOS arm64、Windows amd64 和 Windows arm64。
 
 下载对应压缩包后，解压并直接运行其中的 `chatlet` 或 `chatlet.exe`。程序默认监听 `:8080`，数据写入当前目录的 `data/chat.db`。可以通过 `CHATLET_ADDR` 和 `CHATLET_DATA_DIR` 修改监听地址与数据目录。首次启动后使用下面的命令查询后台地址和构建信息：
 
