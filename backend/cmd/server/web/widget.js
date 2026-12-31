@@ -47,7 +47,7 @@
     </style>
     <div class="bubble">在线咨询 · Chat</div>
     <div class="box" hidden>
-      <div class="notice">消息留言板 · Message Board<br>留下消息后，客服会在后台查看并回复。<br>Leave a message and support will review it.</div>
+      <div class="notice">消息留言板 · Message Board<br>描述你的需求 · Describe your needs</div>
       <div class="msgs"></div>
       <div class="field"><label>邮箱（必填） · Email (required)</label><input type="email" placeholder="you@example.com" autocomplete="email" required></div>
       <div class="row"><textarea rows="2" placeholder="请输入消息 · Enter your message"></textarea><button>发送 · Send</button></div>
