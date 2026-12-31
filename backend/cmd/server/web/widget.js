@@ -11,6 +11,7 @@
       :host { all: initial; }
       .bubble { position: fixed; right: 20px; bottom: 20px; background: #2563eb; color: white; border-radius: 999px; padding: 14px 18px; font: 14px system-ui; cursor: pointer; z-index: 2147483647; }
       .box { position: fixed; right: 20px; bottom: 76px; width: 300px; background: white; border: 1px solid #ddd; border-radius: 12px; box-shadow: 0 8px 30px #0003; padding: 14px; font: 14px system-ui; z-index: 2147483647; }
+      .notice { margin-bottom: 8px; padding: 9px 10px; border: 1px solid #dbeafe; border-radius: 8px; background: #eff6ff; color: #475569; font-size: 12px; line-height: 1.5; }
       .msgs { height: 220px; overflow: auto; background: #f8fafc; padding: 4px 8px; }
       .message-row { display: flex; padding: 8px 0; border-bottom: 1px solid #edf1f5; }
       .message-row:last-child { border-bottom: 0; }
@@ -30,6 +31,7 @@
     </style>
     <div class="bubble">在线咨询</div>
     <div class="box" hidden>
+      <div class="notice">留言板：消息提交后会进入客服后台，由客服查看后再回复，这里不是实时聊天窗口。</div>
       <div class="msgs"></div>
       <div class="field"><label>邮箱（必填）</label><input type="email" placeholder="you@example.com" autocomplete="email" required></div>
       <div class="row"><textarea rows="2" placeholder="请输入消息"></textarea><button>发送</button></div>
