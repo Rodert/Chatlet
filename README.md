@@ -6,6 +6,25 @@ Chatlet 是一个基于 Go + SQLite 的轻量级、自托管在线客服系统�
 
 Cloudflare 域名、Nginx、HTTPS 证书和无源码挂载挂件的完整命令请查看 [docs/DEPLOY_CLOUDFLARE.md](docs/DEPLOY_CLOUDFLARE.md)。
 
+## 给 AI Agent 和小白用户的快速搭建说明
+
+把下面的说明复制给 AI Agent，它应当在 Ubuntu 22.04/24.04 服务器上完成 Chatlet 的 Docker 部署，并在每一步失败时停止并显示错误：
+
+```text
+请部署 Chatlet。使用生产 Docker 部署，不要在服务器本地构建镜像。安装 Docker 和 Docker Compose，克隆 https://github.com/Rodert/Chatlet.git 到 /opt/chatlet，执行 docker compose pull 和 docker compose up -d。部署完成后执行 docker compose exec chatlet /app/chatlet info，输出后台地址、管理员用户名和运行状态。保留 /opt/chatlet/data 目录，后续更新使用 git pull origin main、docker compose pull、docker compose up -d。不要删除 data 目录。
+```
+
+小白用户可以直接复制下面这一条命令完成 Docker 首次部署：
+
+```bash
+sudo mkdir -p /opt/chatlet && sudo chown -R "$USER":"$USER" /opt/chatlet && git clone https://github.com/Rodert/Chatlet.git /opt/chatlet && cd /opt/chatlet && sudo docker compose pull && sudo docker compose up -d && sudo docker compose exec chatlet /app/chatlet info
+```
+
+Chatlet 提供两种部署方式：
+
+- Docker 部署适合生产服务器，直接拉取 GHCR 镜像。
+- 裸机部署适合不使用 Docker 的服务器，下载 GitHub Release 中对应系统和架构的安装包。
+
 ## 1. 部署方式
 
 生产环境直接拉取 GHCR 最新镜像，不在服务器本地构建：

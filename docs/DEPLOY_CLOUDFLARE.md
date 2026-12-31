@@ -4,11 +4,11 @@
 
 ## 1. Cloudflare DNS
 
-在 Cloudflare 的 `chongplus.plus` 域名中添加一条 DNS 记录：
+在 Cloudflare 的你的域名中添加一条 DNS 记录：
 
 | 类型 | 名称 | 内容 | 代理状态 |
 | --- | --- | --- | --- |
-| A | `support1` | 服务器公网 IPv4 | 已代理，橙色云朵 |
+| A | `support` | 服务器公网 IPv4 | 已代理，橙色云朵 |
 
 先完成 DNS 记录，再执行下面的服务器命令。服务器安全组和防火墙需要放行 TCP 80、443。
 
