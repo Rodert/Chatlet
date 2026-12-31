@@ -145,9 +145,17 @@ func newLoginCaptcha() (slide.Captcha, error) {
 	if err != nil {
 		return nil, err
 	}
-	graphs, err := tiles.GetTiles()
+	assetGraphs, err := tiles.GetTiles()
 	if err != nil {
 		return nil, err
+	}
+	graphs := make([]*slide.GraphImage, 0, len(assetGraphs))
+	for _, graph := range assetGraphs {
+		graphs = append(graphs, &slide.GraphImage{
+			OverlayImage: graph.OverlayImage,
+			ShadowImage:  graph.ShadowImage,
+			MaskImage:    graph.MaskImage,
+		})
 	}
 	builder := slide.NewBuilder(
 		slide.WithImageSize(option.Size{Width: 300, Height: 180}),
