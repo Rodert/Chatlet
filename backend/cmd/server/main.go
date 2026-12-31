@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -53,8 +54,10 @@ type app struct {
 }
 
 type loginCaptcha struct {
-	block     *slide.Block
-	expiresAt time.Time
+	block       *slide.Block
+	masterImage []byte
+	tileImage   []byte
+	expiresAt   time.Time
 }
 
 type apiResponse struct {
@@ -95,6 +98,7 @@ func main() {
 	mux.HandleFunc("/w/demo", a.demo)
 	mux.HandleFunc("/w/config", a.publicConfig)
 	mux.HandleFunc("/w/captcha", a.publicCaptcha)
+	mux.HandleFunc("/w/captcha/image", a.captchaImage)
 	mux.HandleFunc("/w/messages", a.publicMessages)
 	mux.HandleFunc("/w/email", a.publicEmail)
 	mux.HandleFunc("/", a.dynamic)
@@ -328,7 +332,35 @@ func (a *app) publicCaptcha(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	a.writeCaptcha(w)
+	a.writeCaptcha(w, true)
+}
+
+func (a *app) captchaImage(w http.ResponseWriter, r *http.Request) {
+	publicHeaders(w, r)
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	id := r.URL.Query().Get("id")
+	imageType := r.URL.Query().Get("type")
+	a.captchaMu.Lock()
+	challenge, ok := a.captchaTokens[id]
+	a.captchaMu.Unlock()
+	if !ok || time.Now().After(challenge.expiresAt) {
+		http.NotFound(w, r)
+		return
+	}
+	image := challenge.masterImage
+	if imageType == "tile" {
+		image = challenge.tileImage
+	}
+	if len(image) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(image)
 }
 
 func (a *app) publicMessages(w http.ResponseWriter, r *http.Request) {
@@ -704,10 +736,10 @@ func (a *app) generateLoginCaptcha(w http.ResponseWriter) {
 		writeJSON(w, map[string]any{"enabled": false})
 		return
 	}
-	a.writeCaptcha(w)
+	a.writeCaptcha(w, false)
 }
 
-func (a *app) writeCaptcha(w http.ResponseWriter) {
+func (a *app) writeCaptcha(w http.ResponseWriter, publicImages bool) {
 	data, err := a.captcha.Generate()
 	if err != nil {
 		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
@@ -723,18 +755,40 @@ func (a *app) writeCaptcha(w http.ResponseWriter) {
 		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
 		return
 	}
+	masterBytes, err := decodeCaptchaImage(master)
+	if err != nil {
+		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
+		return
+	}
+	tileBytes, err := decodeCaptchaImage(tile)
+	if err != nil {
+		http.Error(w, "captcha unavailable", http.StatusInternalServerError)
+		return
+	}
 	block := data.GetData()
 	id := randomString(32)
 	a.captchaMu.Lock()
-	a.captchaTokens[id] = loginCaptcha{block: block, expiresAt: time.Now().Add(5 * time.Minute)}
+	a.captchaTokens[id] = loginCaptcha{block: block, masterImage: masterBytes, tileImage: tileBytes, expiresAt: time.Now().Add(5 * time.Minute)}
 	a.captchaMu.Unlock()
+	masterSource, tileSource := master, tile
+	if publicImages {
+		masterSource = "/w/captcha/image?id=" + id + "&type=master"
+		tileSource = "/w/captcha/image?id=" + id + "&type=tile"
+	}
 	writeJSON(w, map[string]any{
 		"enabled": true, "captcha_id": id,
-		"master_image": master, "tile_image": tile,
+		"master_image": masterSource, "tile_image": tileSource,
 		"image_width": 300, "image_height": 180,
 		"tile_x": block.TileX, "tile_y": block.TileY,
 		"tile_width": block.Width, "tile_height": block.Height,
 	})
+}
+
+func decodeCaptchaImage(source string) ([]byte, error) {
+	if comma := strings.IndexByte(source, ','); comma >= 0 {
+		source = source[comma+1:]
+	}
+	return base64.StdEncoding.DecodeString(source)
 }
 
 func (a *app) verifyLoginCaptcha(id string, x, y int) bool {

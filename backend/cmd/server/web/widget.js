@@ -112,8 +112,8 @@
     captchaX = captchaData.tile_x;
     captchaY = captchaData.tile_y;
     captchaVerified = false;
-    captchaMaster.src = captchaData.master_image;
-    captchaTile.src = captchaData.tile_image;
+    captchaMaster.src = new URL(captchaData.master_image, base).href;
+    captchaTile.src = new URL(captchaData.tile_image, base).href;
     requestAnimationFrame(resetCaptcha);
   }
   function resetCaptcha() {
