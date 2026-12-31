@@ -78,17 +78,34 @@ func main() {
 func (a *app) command(args []string) {
 	switch args[0] {
 	case "info":
-		fmt.Printf("http://localhost:8080/%s\n", a.adminPath)
+		fmt.Printf("管理后台地址: http://localhost:8080/%s\n", a.adminPath)
+		fmt.Printf("管理员用户名: %s\n", coalesce(setting(a.db, "system.admin_username"), "未初始化"))
+		fmt.Println("管理员密码: 无法读取明文密码，可使用 reset-admin --password 重置")
 	case "reset-admin":
 		if len(args) > 1 && args[1] == "--regen-path" {
 			a.adminPath = "manager-" + randomString(10)
 			setSetting(a.db, "system.admin_path", a.adminPath)
-			fmt.Printf("http://localhost:8080/%s\n", a.adminPath)
+			fmt.Printf("管理后台地址: http://localhost:8080/%s\n", a.adminPath)
 			return
 		}
-		fmt.Println("用法: chatlet reset-admin --regen-path")
+		if len(args) > 1 && args[1] == "--password" {
+			password := os.Getenv("CHATLET_ADMIN_PASSWORD")
+			if len(password) < 8 {
+				fmt.Println("请先设置 CHATLET_ADMIN_PASSWORD，且至少 8 位")
+				return
+			}
+			hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+			if err != nil {
+				fmt.Println("密码重置失败:", err)
+				return
+			}
+			setSetting(a.db, "system.admin_password_hash", string(hash))
+			fmt.Println("管理员密码已重置")
+			return
+		}
+		fmt.Println("用法: chatlet reset-admin --regen-path | --password")
 	default:
-		fmt.Println("用法: chatlet [info|reset-admin --regen-path]")
+		fmt.Println("用法: chatlet info | reset-admin --regen-path | reset-admin --password")
 	}
 }
 

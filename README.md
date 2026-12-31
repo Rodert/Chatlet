@@ -431,3 +431,19 @@ services:
 SMTP 配置通过管理端 `/:admin_path/api/settings` 更新。常用配置键包括 `smtp.host`、`smtp.port`、`smtp.username`、`smtp.password`、`smtp.from_email`、`notify.admin_email_enabled`、`notify.admin_email_to` 和 `notify.visitor_email_enabled`。
 
 管理端提供 `POST /:admin_path/api/settings/test-email` 测试发信。端口 `587` 使用 STARTTLS，端口 `465` 使用 SMTPS。访客新消息和客服回复会按配置的等待窗口合并发送。
+
+### 管理员信息与密码重置
+
+查询当前后台地址和管理员用户名：
+
+```bash
+docker compose exec chatlet /app/chatlet info
+```
+
+系统不会保存管理员明文密码，因此无法通过命令读取原密码。需要重置时，在当前终端设置新密码：
+
+```bash
+CHATLET_ADMIN_PASSWORD='新的管理员密码' docker compose exec -e CHATLET_ADMIN_PASSWORD /app/chatlet reset-admin --password
+```
+
+密码至少 8 位。该命令不会改变后台地址。
