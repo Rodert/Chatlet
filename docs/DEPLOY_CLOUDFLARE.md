@@ -52,7 +52,7 @@ sudo docker compose ps
 下面的命令会直接创建 Nginx 配置文件，不需要手动打开编辑器：
 
 ```bash
-sudo tee /etc/nginx/sites-available/chatlet.conf >/dev/null <<'NGINX'
+sudo tee /etc/nginx/conf.d/chatlet.conf >/dev/null <<'NGINX'
 server {
     listen 80;
     listen [::]:80;
@@ -70,8 +70,6 @@ server {
     }
 }
 NGINX
-sudo ln -sfn /etc/nginx/sites-available/chatlet.conf /etc/nginx/sites-enabled/chatlet.conf
-sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t
 sudo systemctl reload nginx
 ```

@@ -125,7 +125,7 @@ sudo docker compose ps
 ### 创建 Nginx 反向代理
 
 ```bash
-sudo tee /etc/nginx/sites-available/chatlet.conf >/dev/null <<'NGINX'
+sudo tee /etc/nginx/conf.d/chatlet.conf >/dev/null <<'NGINX'
 server {
     listen 80;
     listen [::]:80;
@@ -143,8 +143,6 @@ server {
     }
 }
 NGINX
-sudo ln -sfn /etc/nginx/sites-available/chatlet.conf /etc/nginx/sites-enabled/chatlet.conf
-sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t
 sudo systemctl reload nginx
 ```
