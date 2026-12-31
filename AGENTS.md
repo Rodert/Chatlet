@@ -31,3 +31,15 @@
 - 修改路由时验证直接访问、刷新和浏览器返回前进。
 - 修改静态资源时验证新版本 URL、旧缓存资源和生产镜像更新后的加载结果。
 - 完成后检查 `git diff --check`，提交并推送。
+
+
+## 文档目录约定
+
+- `README.md` 只放项目入口说明、部署方式、后台地址查询、管理员账号说明、密码重置方式和 V1 功能清单。不要把完整架构设计、数据库 SQL 或 API 规格堆回 README。
+- `docs/DESIGN.md` 放架构设计、技术选型、业务流程、数据库结构、API 路由和版本路线等完整设计文档。
+- `docker-compose.local.md` 只放本地源码构建、调试和本地数据目录说明。生产部署方式写在 README，不在生产 Compose 中加入 `build`。
+- `AGENTS.md` 放项目长期有效的开发规则、范围约束、文档归属、发布规范和完成前检查要求，不放具体版本的临时任务记录。
+- 新增文档前先判断归属。项目入口信息进 README，设计细节进 `docs/`，本地运行说明进 `docker-compose.local.md`。
+- 修改功能后同步更新 README 的 V1 功能清单。已完成项打 `[x]`，当前未完成或延期项打 `[ ]`，不能用文字描述代替状态。
+- `chatlet info` 必须保持为只读诊断命令，不得启动 HTTP 监听。发布镜像时通过 Docker build args 注入 commit、版本、构建时间和镜像标识，修改发布流程时同步保持这些信息可查询。
+- 每次推送 `main` 都要并行构建 Docker 镜像和裸机包。裸机包至少覆盖 Linux amd64、Linux arm64、macOS amd64、macOS arm64、Windows amd64 和 Windows arm64，并汇总到滚动的 `main-latest` GitHub Release。

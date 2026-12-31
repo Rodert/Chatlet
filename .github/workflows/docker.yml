@@ -1,4 +1,4 @@
-name: Build and publish Docker image
+name: Build and publish Chatlet artifacts
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 env:
@@ -52,7 +52,106 @@ jobs:
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            CHATLET_BUILD_COMMIT=${{ github.sha }}
+            CHATLET_BUILD_VERSION=${{ github.ref_name }}
+            CHATLET_BUILD_TIME=${{ github.event.head_commit.timestamp || github.run_started_at }}
+            CHATLET_BUILD_IMAGE=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           cache-from: type=gha,scope=chatlet
           cache-to: type=gha,scope=chatlet,mode=max
           provenance: false
           sbom: false
+
+  bare-metal:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }} package
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            archive: tar.gz
+          - goos: darwin
+            goarch: amd64
+            archive: tar.gz
+          - goos: darwin
+            goarch: arm64
+            archive: tar.gz
+          - goos: windows
+            goarch: amd64
+            archive: zip
+          - goos: windows
+            goarch: arm64
+            archive: zip
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and package
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+          BUILD_COMMIT: ${{ github.sha }}
+          BUILD_VERSION: ${{ github.ref_name }}
+          BUILD_TIME: ${{ github.event.head_commit.timestamp || github.run_started_at }}
+        run: |
+          set -eu
+          mkdir -p dist/package
+          binary="chatlet"
+          if [ "$GOOS" = "windows" ]; then binary="chatlet.exe"; fi
+          go build -trimpath -ldflags="-s -w -X main.buildCommit=$BUILD_COMMIT -X main.buildVersion=$BUILD_VERSION -X main.buildTime=$BUILD_TIME -X main.buildImage=bare-metal" -o "dist/package/$binary" ./backend/cmd/server
+          cp README.md dist/package/
+          cp docker-compose.local.md dist/package/
+          archive="chatlet-${GOOS}-${GOARCH}-${BUILD_COMMIT:0:12}"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            (cd dist && zip -qr "${archive}.zip" package)
+          else
+            (cd dist && tar -czf "${archive}.tar.gz" package)
+          fi
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chatlet-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/chatlet-*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Update main branch release
+    if: github.ref == 'refs/heads/main'
+    needs: bare-metal
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download bare-metal packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chatlet-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Update rolling GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: main-latest
+          target_commitish: ${{ github.sha }}
+          name: Chatlet main latest
+          body: |
+            This rolling release is updated from every push to `main`.
+
+            Commit: `${{ github.sha }}`
+          prerelease: true
+          make_latest: false
+          files: release-assets/chatlet-*

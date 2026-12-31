@@ -17,12 +17,20 @@ import (
 	"net/smtp"
 	"os"
 	"path"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
+)
+
+var (
+	buildCommit = "dev"
+	buildVersion = "dev"
+	buildTime = "unknown"
+	buildImage = "local"
 )
 
 //go:embed web/*
@@ -59,6 +67,11 @@ func main() {
 		adminPath = "manager-" + randomString(10)
 		setSetting(db, "system.admin_path", adminPath)
 	}
+	if len(os.Args) > 1 {
+		a := &app{db: db, adminPath: adminPath}
+		a.command(os.Args[1:])
+		return
+	}
 	a := &app{db: db, adminPath: adminPath, widgetVersion: strconv.FormatInt(time.Now().Unix(), 10), sessions: map[string]time.Time{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/w/widget.js", a.widget)
@@ -76,11 +89,12 @@ func main() {
 }
 
 func (a *app) command(args []string) {
+	if len(args) == 0 {
+		return
+	}
 	switch args[0] {
 	case "info":
-		fmt.Printf("管理后台地址: http://localhost:8080/%s\n", a.adminPath)
-		fmt.Printf("管理员用户名: %s\n", coalesce(setting(a.db, "system.admin_username"), "未初始化"))
-		fmt.Println("管理员密码: 无法读取明文密码，可使用 reset-admin --password 重置")
+		a.printInfo()
 	case "reset-admin":
 		if len(args) > 1 && args[1] == "--regen-path" {
 			a.adminPath = "manager-" + randomString(10)
@@ -107,6 +121,56 @@ func (a *app) command(args []string) {
 	default:
 		fmt.Println("用法: chatlet info | reset-admin --regen-path | reset-admin --password")
 	}
+}
+
+func (a *app) printInfo() {
+	addr := getenv("CHATLET_ADDR", ":8080")
+	dataDir := getenv("CHATLET_DATA_DIR", "./data")
+	initialized := setting(a.db, "system.initialized") == "true"
+	adminURL := "http://localhost" + addr + "/" + a.adminPath
+	fmt.Println("Chatlet 运行信息")
+	fmt.Printf("管理后台地址: %s\n", adminURL)
+	fmt.Printf("管理员用户名: %s\n", coalesce(setting(a.db, "system.admin_username"), "未初始化"))
+	fmt.Printf("初始化状态: %s\n", map[bool]string{true: "已完成", false: "未完成"}[initialized])
+	fmt.Printf("构建版本: %s\n", buildVersion)
+	fmt.Printf("镜像标识: %s\n", buildImage)
+	fmt.Printf("构建 commit: %s\n", buildCommit)
+	fmt.Printf("commit 短 ID: %s\n", shortCommit(buildCommit))
+	fmt.Printf("构建时间: %s\n", buildTime)
+	fmt.Printf("运行环境: %s/%s\n", runtime.GOOS, runtime.GOARCH)
+	fmt.Printf("Go 版本: %s\n", runtime.Version())
+	fmt.Printf("监听地址: %s\n", addr)
+	fmt.Printf("数据目录: %s\n", dataDir)
+	fmt.Printf("数据库: %s\n", path.Join(dataDir, "chat.db"))
+	fmt.Printf("SMTP 配置: %s\n", map[bool]string{true: "已配置", false: "未配置"}[smtpConfigured()])
+	for _, item := range []struct {
+		label string
+		table string
+	}{
+		{"站点数量", "sites"}, {"会话数量", "conversations"}, {"消息数量", "messages"},
+	} {
+		var count int
+		if err := a.db.QueryRow("SELECT COUNT(*) FROM " + item.table).Scan(&count); err == nil {
+			fmt.Printf("%s: %d\n", item.label, count)
+		}
+	}
+	fmt.Println("管理员密码: 无法读取明文密码，可使用 reset-admin --password 重置")
+}
+
+func shortCommit(commit string) string {
+	if len(commit) > 12 {
+		return commit[:12]
+	}
+	return commit
+}
+
+func smtpConfigured() bool {
+	for _, key := range []string{"CHATLET_SMTP_HOST", "CHATLET_SMTP_USERNAME", "CHATLET_SMTP_PASSWORD"} {
+		if strings.TrimSpace(os.Getenv(key)) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func migrate(db *sql.DB) error {
