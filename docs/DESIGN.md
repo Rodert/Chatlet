@@ -169,7 +169,7 @@ CREATE TABLE conversations (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     site_id            INTEGER NOT NULL,
     visitor_token      TEXT NOT NULL UNIQUE,    -- 32字节随机凭证，防越权
-    visitor_email      TEXT DEFAULT '',         -- 访客选填邮箱
+    visitor_email      TEXT DEFAULT '',         -- 访客提问时必填邮箱
     visitor_ip         TEXT DEFAULT '',
     user_agent         TEXT DEFAULT '',
     status             TEXT DEFAULT 'open',     -- open / closed
@@ -347,6 +347,8 @@ services:
 ### V1 数据库管理
 
 管理员后台的 `/database` 页面提供只读数据库检查能力。页面先列出 SQLite 用户表和记录数量，进入表后显示 `PRAGMA table_info` 返回的字段结构，并按主键倒序分页读取数据。没有显式主键的表使用 SQLite `rowid` 倒序。对应 API 为 `GET /:admin_path/api/database/tables` 和 `GET /:admin_path/api/database/tables/:table?page=1&page_size=50`，表名只允许来自当前 SQLite 表清单，接口不提供写入或执行任意 SQL 的能力。
+
+访客挂件发送消息前必须填写有效邮箱。邮箱会随首条消息写入 `conversations.visitor_email`，后续同一访客发送消息时同步更新该字段。
 
 SMTP 配置通过管理端 `/:admin_path/api/settings` 更新。常用配置键包括 `smtp.host`、`smtp.port`、`smtp.username`、`smtp.password`、`smtp.from_email`、`notify.admin_email_enabled`、`notify.admin_email_to` 和 `notify.visitor_email_enabled`。
 

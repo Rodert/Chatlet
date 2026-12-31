@@ -107,7 +107,7 @@ docker compose exec chatlet /app/chatlet reset-admin --regen-path
 - [x] 站点创建、查询和删除
 - [x] 访客端 Shadow DOM 挂件
 - [x] 访客匿名 Token 会话
-- [x] 访客发送消息和拉取回复
+- [x] 访客发送消息和拉取回复，提问时强制填写邮箱并保存到会话
 - [x] 客服查看会话和发送回复
 - [x] 会话关闭接口
 - [x] 用户端测试页面 `/w/demo`

@@ -265,11 +265,12 @@ func (a *app) publicMessages(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "method not allowed", 405)
 }
 func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
-	var in struct{ SiteToken, VisitorToken, Content string }
-	if !decode(r, &in) || strings.TrimSpace(in.Content) == "" {
+	var in struct{ SiteToken, VisitorToken, Content, Email string }
+	if !decode(r, &in) || strings.TrimSpace(in.Content) == "" || !validEmail(in.Email) {
 		http.Error(w, "invalid payload", 400)
 		return
 	}
+	in.Email = strings.TrimSpace(in.Email)
 	var siteID int64
 	if err := a.db.QueryRow("SELECT id FROM sites WHERE site_token=?", in.SiteToken).Scan(&siteID); err != nil {
 		http.Error(w, "invalid site", 400)
@@ -284,7 +285,7 @@ func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
 	tx, _ := a.db.Begin()
 	if convID == 0 {
 		token = randomString(48)
-		res, err := tx.Exec("INSERT INTO conversations(site_id,visitor_token,visitor_ip,user_agent,last_message_at,created_at) VALUES(?,?,?,?,?,?)", siteID, token, r.RemoteAddr, r.UserAgent(), now, now)
+		res, err := tx.Exec("INSERT INTO conversations(site_id,visitor_token,visitor_email,visitor_ip,user_agent,last_message_at,created_at) VALUES(?,?,?,?,?,?,?)", siteID, token, in.Email, r.RemoteAddr, r.UserAgent(), now, now)
 		if err != nil {
 			tx.Rollback()
 			http.Error(w, "failed", 500)
@@ -292,7 +293,7 @@ func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		convID, _ = res.LastInsertId()
 	} else {
-		_, _ = tx.Exec("UPDATE conversations SET last_message_at=?,unread_admin=unread_admin+1,status='open' WHERE id=?", now, convID)
+		_, _ = tx.Exec("UPDATE conversations SET visitor_email=?,last_message_at=?,unread_admin=unread_admin+1,status='open' WHERE id=?", in.Email, now, convID)
 	}
 	_, err := tx.Exec("INSERT INTO messages(conversation_id,sender_type,content,created_at) VALUES(?,?,?,?)", convID, "visitor", strings.TrimSpace(in.Content), now)
 	if err != nil {
@@ -303,6 +304,12 @@ func (a *app) createVisitorMessage(w http.ResponseWriter, r *http.Request) {
 	tx.Commit()
 	a.scheduleAdminNotification(convID)
 	writeJSON(w, map[string]any{"visitor_token": token, "conversation_id": convID})
+}
+
+func validEmail(email string) bool {
+	email = strings.TrimSpace(email)
+	at := strings.LastIndex(email, "@")
+	return len(email) <= 320 && at > 0 && at < len(email)-1 && !strings.ContainsAny(email, " \t\r\n") && strings.Contains(email[at+1:], ".")
 }
 func (a *app) readVisitorMessages(w http.ResponseWriter, r *http.Request) {
 	token := r.Header.Get("X-Visitor-Token")
